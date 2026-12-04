@@ -133,10 +133,18 @@ export function mount(el, text) {
       const scale = (0.4 + appear * 0.6) * (0.75 + depth01 * 0.45) * (1 + depth01 * 0.1)
         * (1 + pointerGlow * p.presence * 0.15); // pointer-focused word grows a little more
       const opacity = (0.22 + depth01 * 0.78) * appear;
-      const glow = 2 + depth01 * 8;
+      const glow = 3 + depth01 * 12;
+      // Sparkle: each word has its own noise stream that only occasionally
+      // peaks, giving brief, unsynchronized twinkles (brighter, with a pale
+      // highlight) rather than a steady pulse.
+      const twinkle = Math.max(0, (noise(i * 3.1 + 700, elapsedMs * 0.0021) - 0.55) / 0.45);
+      const brightness = 1 + depth01 * 0.15 + twinkle * 0.9;
 
       span.style.transform = `translate(-50%, -50%) translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(2)})`;
-      span.style.filter = `blur(${blur.toFixed(2)}px) drop-shadow(0 0 ${glow.toFixed(1)}px #39ff14)`;
+      span.style.filter = `blur(${blur.toFixed(2)}px) brightness(${brightness.toFixed(2)})`
+        + ` drop-shadow(0 0 ${(1 + twinkle * 2).toFixed(1)}px rgba(234, 255, 223, ${(0.25 * depth01 + 0.75 * twinkle).toFixed(2)}))`
+        + ` drop-shadow(0 0 ${glow.toFixed(1)}px #39ff14)`
+        + ` drop-shadow(0 0 ${(glow * 2.2).toFixed(1)}px rgba(57, 255, 20, 0.45))`;
       span.style.opacity = opacity.toFixed(2);
       span.style.zIndex = String(Math.round(depth01 * 100));
     });
