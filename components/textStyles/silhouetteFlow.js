@@ -2,11 +2,11 @@
 // monospace wall of one repeated sentence (left half reading forward, right
 // half mirrored back toward the centre) with an open negative-space shape
 // carved out of the middle, characters smearing where they meet its edge.
-// Here the carved-out shape is a woman's silhouette that moves between a
-// set of distinct poses (arms raised, hands on hips, a wave, a step...),
-// holding each for a few seconds, with a subtle drift on top, while every
-// column of characters keeps flowing downward at a slightly staggered
-// phase, so rows ripple but stay readable.
+// Here the carved-out shape is a woman's silhouette dancing continuously,
+// belly-dance style — hip circles, counter-moving shoulders, a head slide
+// and snake arms flowing through a loop of shapes, never stopping — while
+// every column of characters keeps flowing downward at a slightly
+// staggered phase, so rows ripple but stay readable.
 import { createNoise2D } from 'simplex-noise';
 import { trackPointer } from './util/pointer';
 
@@ -14,51 +14,77 @@ const HEIGHT = 520;
 const ACCENT = '#d0623a';
 const FLOW_ROWS_PER_SEC = 1.1;
 const EDGE = 0.035; // band (in figure units) outside the silhouette where characters smear
-const POSE_HOLD_S = 4; // seconds each pose is held
-const POSE_MOVE_S = 2.5; // seconds to move into the next pose
+const HIP_CIRCLE_HZ = 0.55; // hip circles per second
+const ARM_SHAPES_PER_SEC = 0.33; // how quickly the arms flow from shape to shape
 const DISTURB_PX = 90; // how far the pointer's disturbance reaches
 const DISTURB_PUSH_PX = 26; // max sideways push for characters right at the pointer
 const DISTURB_FALL_ROWS_PER_SEC = 6; // extra fall speed for columns under the pointer
 
-// Keyframe poses: elbow/hand and knee/ankle positions in figure units
-// (shoulders sit at x ±0.15, y 0.31; hips at x ±0.075, y 0.62).
-const POSES = [
-  { // relaxed, arms down
-    lE: [-0.18, 0.46], lH: [-0.17, 0.6], rE: [0.18, 0.46], rH: [0.17, 0.6],
-    lK: [-0.075, 0.79], lA: [-0.06, 0.96], rK: [0.075, 0.79], rA: [0.06, 0.96],
-  },
-  { // hands on hips, feet apart
-    lE: [-0.27, 0.42], lH: [-0.15, 0.54], rE: [0.27, 0.42], rH: [0.15, 0.54],
-    lK: [-0.095, 0.79], lA: [-0.11, 0.96], rK: [0.095, 0.79], rA: [0.11, 0.96],
-  },
-  { // both arms raised overhead
-    lE: [-0.2, 0.2], lH: [-0.08, 0.05], rE: [0.2, 0.2], rH: [0.08, 0.05],
-    lK: [-0.07, 0.79], lA: [-0.05, 0.96], rK: [0.07, 0.79], rA: [0.05, 0.96],
-  },
-  { // waving: right arm up, left hand on hip, weight on left leg
-    lE: [-0.27, 0.42], lH: [-0.15, 0.54], rE: [0.26, 0.22], rH: [0.28, 0.08],
-    lK: [-0.08, 0.79], lA: [-0.07, 0.96], rK: [0.055, 0.78], rA: [0.11, 0.96],
-  },
-  { // arms out to the sides, wide stance
-    lE: [-0.29, 0.34], lH: [-0.4, 0.3], rE: [0.29, 0.34], rH: [0.4, 0.3],
-    lK: [-0.13, 0.79], lA: [-0.18, 0.96], rK: [0.13, 0.79], rA: [0.18, 0.96],
-  },
-  { // mid-step, arms swinging
-    lE: [-0.15, 0.45], lH: [-0.1, 0.58], rE: [0.2, 0.45], rH: [0.25, 0.57],
-    lK: [-0.11, 0.78], lA: [-0.17, 0.95], rK: [0.06, 0.8], rA: [0.05, 0.96],
-  },
+// Arm shapes the dance flows through, in order, on a closed spline (no
+// stopping at any of them). Elbow/hand positions in figure units, relative
+// to shoulders at x ±0.15, y 0.31 (the dance shifts them sideways).
+const ARM_SHAPES = [
+  { lE: [-0.22, 0.2], lH: [-0.07, 0.06], rE: [0.22, 0.2], rH: [0.07, 0.06] }, // framed overhead
+  { lE: [-0.29, 0.3], lH: [-0.42, 0.22], rE: [0.29, 0.34], rH: [0.42, 0.42] }, // wave out to the sides
+  { lE: [-0.24, 0.2], lH: [-0.2, 0.05], rE: [0.27, 0.44], rH: [0.16, 0.55] }, // left up, right at hip
+  { lE: [-0.25, 0.24], lH: [-0.08, 0.13], rE: [0.3, 0.31], rH: [0.43, 0.25] }, // framing the head
+  { lE: [-0.27, 0.44], lH: [-0.16, 0.55], rE: [0.24, 0.2], rH: [0.2, 0.05] }, // right up, left at hip
+  { lE: [-0.28, 0.38], lH: [-0.41, 0.45], rE: [0.28, 0.38], rH: [0.41, 0.45] }, // low and open
 ];
 
-function lerpPose(a, b, s) {
+// Closed Catmull-Rom through ARM_SHAPES at phase u (1 = one shape), so
+// the arms pass through each shape with momentum instead of easing to a stop.
+function armsAt(u) {
+  const n = ARM_SHAPES.length;
+  const i = Math.floor(u);
+  const f = u - i;
+  const at = (k) => ARM_SHAPES[((i + k) % n + n) % n];
+  const [p0, p1, p2, p3] = [at(-1), at(0), at(1), at(2)];
   const out = {};
-  for (const key of Object.keys(a)) {
-    out[key] = [a[key][0] + (b[key][0] - a[key][0]) * s, a[key][1] + (b[key][1] - a[key][1]) * s];
+  for (const key of Object.keys(p1)) {
+    out[key] = [0, 1].map((c) => {
+      const a = p0[key][c], b = p1[key][c], cc = p2[key][c], d = p3[key][c];
+      return 0.5 * (2 * b + (cc - a) * f + (2 * a - 5 * b + 4 * cc - d) * f * f + (3 * b - a - 3 * cc + d) * f * f * f);
+    });
   }
   return out;
 }
 
-function smoothstep(p) {
-  return p * p * (3 - 2 * p);
+// The whole dance at time t (seconds). Hips trace a circle — side shift
+// with the lift a quarter-cycle ahead — over planted feet; shoulders
+// counter-move a little; the head slides; the hands ripple (snake arms).
+function dancePose(t, armPhase) {
+  const w = 2 * Math.PI * HIP_CIRCLE_HZ * t;
+  const hipX = 0.055 * Math.sin(w);
+  const lift = 0.022 * Math.cos(w); // > 0: left hip up
+  const shoulderX = -0.015 * Math.sin(w);
+  const headX = shoulderX + 0.022 * Math.sin(2 * Math.PI * 0.35 * t);
+
+  const arms = armsAt(armPhase);
+  const ripple = (side, amt) => [
+    amt * 0.7 * Math.cos(2 * Math.PI * 0.8 * t + side),
+    amt * Math.sin(2 * Math.PI * 0.8 * t + side),
+  ];
+  const shift = (pt, [dx, dy]) => [pt[0] + shoulderX + dx, pt[1] + dy];
+  const liftL = Math.max(0, lift) / 0.022; // 0..1, bend in the raised hip's knee
+  const liftR = Math.max(0, -lift) / 0.022;
+
+  return {
+    shoulderX,
+    hipX,
+    headX,
+    hipY: [0.62 - lift, 0.62 + lift], // [left, right]
+    joints: {
+      lE: shift(arms.lE, ripple(0, 0.012)),
+      lH: shift(arms.lH, ripple(0.8, 0.022)),
+      rE: shift(arms.rE, ripple(Math.PI, 0.012)),
+      rH: shift(arms.rH, ripple(Math.PI + 0.8, 0.022)),
+      lK: [-0.08 + hipX * 0.5 + 0.035 * liftL, 0.79],
+      lA: [-0.085, 0.96],
+      rK: [0.08 + hipX * 0.5 - 0.035 * liftR, 0.79],
+      rA: [0.085, 0.96],
+    },
+  };
 }
 
 function smin(a, b, k) {
@@ -106,8 +132,10 @@ function capsule(x, y, ax, ay, bx, by, r) {
 // Signed distance to the figure (negative inside). x is centred on the
 // figure in height units, y runs 0 (top) .. 1 (bottom). `p` is the pose.
 function figure(x, y, p) {
-  // Body: a half-width profile down a gently swaying spine.
-  const spineX = p.sway * Math.sin(y * Math.PI * 1.4 + 0.6);
+  // Body: a half-width profile down a spine that bends from the shoulders'
+  // position to the hips' (so the hips can move under a steadier chest).
+  const bendS = Math.max(0, Math.min(1, (y - 0.31) / 0.31));
+  const spineX = p.shoulderX + (p.hipX - p.shoulderX) * bendS * bendS * (3 - 2 * bendS);
   const prof = [
     [0.27, 0.0], [0.29, 0.045], [0.31, 0.16], [0.4, 0.13], [0.49, 0.095],
     [0.6, 0.145 + p.hip], [0.65, 0.14 + p.hip],
@@ -128,25 +156,25 @@ function figure(x, y, p) {
 
   const headX = p.headX;
   const head = ellipse(x, y, headX, 0.14, 0.062, 0.078);
-  const neck = capsule(x, y, headX * 0.6, 0.2, 0, 0.29, 0.03);
+  const neck = capsule(x, y, headX * 0.6 + p.shoulderX * 0.4, 0.2, p.shoulderX, 0.29, 0.03);
   // Long hair falling behind the head, swinging with the pose.
   const hair = capsule(x, y, headX + 0.01, 0.12, headX + p.hair, 0.36, 0.06);
 
-  // Arms: shoulder -> elbow -> hand, from the current (blended) pose.
+  // Arms: shoulder -> elbow -> hand, from the current dance pose.
   const sh = 0.31;
   const { lE, lH, rE, rH, lK, lA, rK, rA } = p.joints;
   const armL = Math.min(
-    capsule(x, y, -0.15, sh, lE[0], lE[1], 0.032),
+    capsule(x, y, -0.15 + p.shoulderX, sh, lE[0], lE[1], 0.032),
     capsule(x, y, lE[0], lE[1], lH[0], lH[1], 0.027),
   );
   const armR = Math.min(
-    capsule(x, y, 0.15, sh, rE[0], rE[1], 0.032),
+    capsule(x, y, 0.15 + p.shoulderX, sh, rE[0], rE[1], 0.032),
     capsule(x, y, rE[0], rE[1], rH[0], rH[1], 0.027),
   );
 
-  // Legs: hip -> knee -> ankle, tapering.
-  const legs = [[-1, lK, lA], [1, rK, rA]].map(([side, knee, ankle]) => Math.min(
-    roundCone(x, y, side * 0.075, 0.62, knee[0], knee[1], 0.07, 0.047),
+  // Legs: hip -> knee -> ankle, tapering; hip joints ride the hip circle.
+  const legs = [[-1, lK, lA, p.hipY[0]], [1, rK, rA, p.hipY[1]]].map(([side, knee, ankle, hipY]) => Math.min(
+    roundCone(x, y, side * 0.075 + p.hipX, hipY, knee[0], knee[1], 0.07, 0.047),
     roundCone(x, y, knee[0], knee[1], ankle[0], ankle[1], 0.047, 0.026),
   ));
 
@@ -188,24 +216,13 @@ export function mount(el, text) {
   resize();
   window.addEventListener('resize', resize);
 
-  // Pose order: random, never the same pose twice in a row, grown lazily.
-  const poseOrder = [0];
-  const poseAt = (i) => {
-    while (poseOrder.length <= i) {
-      let next;
-      do next = Math.floor(Math.random() * POSES.length);
-      while (next === poseOrder[poseOrder.length - 1]);
-      poseOrder.push(next);
-    }
-    return POSES[poseOrder[i]];
-  };
-
   // Pointer interaction: characters near the cursor/finger get pushed aside
   // and their columns fall faster, like a hand in the stream; tapping her
-  // starts the move into the next pose right away.
+  // makes her arms flow on to their next shape.
   const pointer = trackPointer(el);
   const colBoost = []; // extra rows scrolled per column, accumulated
-  let poseShift = 0; // seconds the pose clock has been moved ahead by taps
+  let armBoostTarget = 0; // extra arm-shape steps requested by taps
+  let armBoost = 0; // eased toward the target so taps never jump
   let lastTick = null;
 
   const start = performance.now();
@@ -213,7 +230,7 @@ export function mount(el, text) {
 
   function tick(now) {
     // rAF timestamps can be slightly earlier than performance.now() at mount;
-    // clamp so the first frame never computes a negative pose index.
+    // clamp so time never runs backwards on the first frame.
     const tRaw = Math.max(0, (now - start) / 1000);
     const dt = lastTick === null ? 0 : Math.min(0.1, (now - lastTick) / 1000);
     lastTick = now;
@@ -233,34 +250,21 @@ export function mount(el, text) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    // Hold a keyframe pose, then ease into the next; small noise drift on
-    // spine, hips, head and hair keeps her alive while holding.
-    const seg = POSE_HOLD_S + POSE_MOVE_S;
+    // Continuous dance; hip width breathes slightly and the hair swings
+    // against the hips.
     const figScale = 0.92; // figure height as a fraction of the canvas
     const figTop = (1 - figScale) / 2;
-    const poseClock = () => {
-      const pt = tRaw + poseShift;
-      const segIndex = Math.floor(pt / seg);
-      return { pt, segIndex, into: pt - segIndex * seg - POSE_HOLD_S };
-    };
-    const drift = {
-      sway: noise(1, t) * 0.035,
+    armBoost += (armBoostTarget - armBoost) * (1 - Math.exp(-dt * 2.5));
+    const dance = dancePose(tRaw, tRaw * ARM_SHAPES_PER_SEC + armBoost);
+    const pose = {
+      ...dance,
       hip: noise(2, t) * 0.03,
-      headX: noise(4, t) * 0.03,
-      hair: noise(5, t * 1.3) * 0.07,
+      hair: -dance.hipX * 0.8 + noise(5, t * 1.3) * 0.04,
     };
-    let { segIndex, into } = poseClock();
     const tap = pointer.takeTap();
-    if (tap && into <= 0) {
-      // Only when holding (not mid-move), and only on her body.
-      const holding = { ...drift, joints: poseAt(segIndex) };
-      if (figure((tap.x - w / 2) / (h * figScale), (tap.y / h - figTop) / figScale, holding) < 0.02) {
-        poseShift += -into; // jump to the end of the hold: the move starts now
-        ({ segIndex, into } = poseClock());
-      }
+    if (tap && figure((tap.x - w / 2) / (h * figScale), (tap.y / h - figTop) / figScale, pose) < 0.02) {
+      armBoostTarget += 1;
     }
-    const blend = into <= 0 ? 0 : smoothstep(into / POSE_MOVE_S);
-    const pose = { ...drift, joints: lerpPose(poseAt(segIndex), poseAt(segIndex + 1), blend) };
 
     for (let c = 0; c < cols; c++) {
       // Each column falls at the same speed but a staggered phase, so rows
