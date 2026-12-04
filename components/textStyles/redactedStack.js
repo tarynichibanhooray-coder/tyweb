@@ -1,0 +1,193 @@
+// Direct reference: Yuliia Savytska's "Square Typography Canvas" (brik.space)
+// — a square-ish stack of serif text where every word, space and punctuation
+// mark is covered by its own black bar. Here the bars lift one at a time in
+// random order until the whole sentence is unveiled within 15 seconds.
+// Touch/cursor makes the stack wobble line by line, each line on its own
+// spring with its own strength, so the motion is uneven.
+import { trackPointer } from './util/pointer';
+
+const PAPER = '#f4f1ea';
+const INK = '#0a0a0a';
+const REVEAL_START_MS = 800; // first bar lifts
+const REVEAL_END_MS = 14_400; // last bar starts lifting (fully clear by 15s)
+const FADE_MS = 600;
+
+// Spring per line: stiffness, damping (low = wobbly), and pointer drive.
+const SPRING_K = 90;
+const SPRING_C = 3.5;
+const DRIVE = 3;
+const MAX_X = 40;
+const TAP_KICK = 250; // px/sec
+const TAP_STAGGER_MS = 40; // per line away from the tap
+
+// Words (letters/digits/apostrophes), runs of spaces, and single
+// punctuation marks are each their own token, so each gets its own bar.
+function tokenize(text) {
+  return text.match(/\s+|[\p{L}\p{N}\p{M}'’]+|[^\s\p{L}\p{N}\p{M}]/gu) || [];
+}
+
+export function mount(el, text) {
+  el.textContent = '';
+  el.style.position = 'relative';
+  el.style.width = '100%';
+  el.style.display = 'flex';
+  el.style.justifyContent = 'center';
+
+  const block = document.createElement('div');
+  block.style.background = PAPER;
+  block.style.padding = '0.6em';
+  block.style.fontFamily = 'Georgia, "Times New Roman", serif';
+  block.style.fontSize = '0.8em';
+  block.style.lineHeight = '1.15';
+  block.style.color = INK;
+  block.style.textAlign = 'left';
+  el.appendChild(block);
+
+  // Measure every token on one unwrapped line first.
+  const measureLine = document.createElement('div');
+  measureLine.style.whiteSpace = 'nowrap';
+  block.appendChild(measureLine);
+  const tokens = tokenize(text || '...').map((str) => {
+    const isSpace = /^\s+$/.test(str);
+    const span = document.createElement('span');
+    span.textContent = isSpace ? ' ' : str;
+    span.style.display = 'inline-block';
+    span.style.background = INK;
+    // Thin light seams between bars, as in the reference.
+    span.style.boxShadow = 'inset -1px 0 0 rgba(255,255,255,0.22)';
+    span.style.transition = `background-color ${FADE_MS}ms ease, box-shadow ${FADE_MS}ms ease`;
+    measureLine.appendChild(span);
+    return { span, isSpace };
+  });
+  tokens.forEach((t) => { t.w = t.span.offsetWidth; });
+  const lineH = measureLine.offsetHeight || 20;
+
+  // Break only at spaces, so a word keeps its punctuation on the same line.
+  const chunks = [];
+  let chunk = null;
+  tokens.forEach((t) => {
+    if (t.isSpace) {
+      chunks.push({ space: t });
+      chunk = null;
+    } else {
+      if (!chunk) { chunk = { parts: [], w: 0 }; chunks.push(chunk); }
+      chunk.parts.push(t);
+      chunk.w += t.w;
+    }
+  });
+
+  // Aim for a roughly square block, never narrower than the longest word
+  // and never wider than the space available (shrinking the font if a
+  // single word is too long to fit).
+  const totalW = tokens.reduce((sum, t) => sum + t.w, 0);
+  const longest = Math.max(1, ...chunks.filter((c) => c.parts).map((c) => c.w));
+  const padPx = parseFloat(getComputedStyle(block).paddingLeft) || 0;
+  const available = Math.max(120, (el.getBoundingClientRect().width || 400) - padPx * 2 - 8);
+  const fit = Math.min(1, available / longest);
+  if (fit < 1) block.style.fontSize = `${0.8 * fit}em`;
+  const lineWidth = Math.min(available, Math.max(longest, Math.sqrt(totalW * lineH * 1.4))) / fit;
+
+  const lines = [];
+  let current = [];
+  let currentW = 0;
+  let pendingSpace = null;
+  chunks.forEach((c) => {
+    if (c.space) { if (current.length) pendingSpace = c.space; return; }
+    const spaceW = pendingSpace ? pendingSpace.w : 0;
+    if (current.length && currentW + spaceW + c.w > lineWidth) {
+      lines.push(current);
+      current = [];
+      currentW = 0;
+    } else if (pendingSpace) {
+      current.push(pendingSpace);
+      currentW += spaceW;
+    }
+    pendingSpace = null;
+    current.push(...c.parts);
+    currentW += c.w;
+  });
+  if (current.length) lines.push(current);
+
+  measureLine.remove();
+  const rows = lines.map((lineTokens) => {
+    const row = document.createElement('div');
+    row.style.whiteSpace = 'nowrap';
+    row.style.marginBottom = '0.12em';
+    row.style.transformOrigin = `${Math.random() < 0.5 ? 'left' : 'right'} center`;
+    row.style.willChange = 'transform';
+    lineTokens.forEach((t) => row.appendChild(t.span));
+    block.appendChild(row);
+    return {
+      el: row,
+      x: 0,
+      v: 0,
+      gain: 0.4 + Math.random() * 1.2,
+      sign: Math.random() < 0.5 ? -1 : 1,
+      kickAt: null,
+      kick: 0,
+    };
+  });
+
+  // Reveal schedule: every visible token (spaces dropped at line breaks are
+  // no longer in the DOM) gets a random lift time in the window.
+  const shown = lines.flat();
+  const times = shown.map(() => REVEAL_START_MS + Math.random() * (REVEAL_END_MS - REVEAL_START_MS));
+  times[Math.floor(Math.random() * times.length)] = REVEAL_END_MS; // the window is used in full
+  shown.forEach((t, i) => { t.revealAt = times[i]; t.revealed = false; });
+
+  const pointer = trackPointer(el);
+  const start = performance.now();
+  let last = start;
+  let raf = requestAnimationFrame(tick);
+
+  function tick(now) {
+    const elapsed = now - start;
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+
+    shown.forEach((t) => {
+      if (!t.revealed && elapsed >= t.revealAt) {
+        t.revealed = true;
+        t.span.style.background = 'transparent';
+        t.span.style.boxShadow = 'inset -1px 0 0 rgba(255,255,255,0)';
+      }
+    });
+
+    const p = pointer.sample();
+    const elRect = el.getBoundingClientRect();
+    const tap = pointer.takeTap();
+    rows.forEach((r, i) => {
+      const rect = r.el.getBoundingClientRect();
+      const cy = rect.top - elRect.top + rect.height / 2;
+      const falloff = Math.exp(-(((cy - p.y) / (lineH * 2.5)) ** 2));
+      if (tap) {
+        // Ripples out from the tapped line, each line kicked its own way.
+        const tapRow = rows.reduce((best, rr, j) => {
+          const rc = rr.el.getBoundingClientRect();
+          const d = Math.abs(rc.top - elRect.top + rc.height / 2 - tap.y);
+          return d < best.d ? { j, d } : best;
+        }, { j: 0, d: Infinity }).j;
+        r.gain = 0.4 + Math.random() * 1.2;
+        r.kickAt = now + Math.abs(i - tapRow) * TAP_STAGGER_MS;
+        r.kick = (Math.random() < 0.5 ? -1 : 1) * TAP_KICK * r.gain;
+      }
+      if (r.kickAt !== null && now >= r.kickAt) {
+        r.v += r.kick;
+        r.kickAt = null;
+      }
+      const drive = (p.vx + p.vy * r.sign * 0.6) * p.presence * falloff * r.gain * DRIVE;
+      const a = drive - SPRING_K * r.x - SPRING_C * r.v;
+      r.v += a * dt;
+      r.x = Math.max(-MAX_X, Math.min(MAX_X, r.x + r.v * dt));
+      r.el.style.transform = `translateX(${r.x.toFixed(2)}px) rotate(${(r.x * 0.08).toFixed(3)}deg)`;
+    });
+
+    raf = requestAnimationFrame(tick);
+  }
+
+  return () => {
+    cancelAnimationFrame(raf);
+    pointer.dispose();
+    el.textContent = '';
+  };
+}
