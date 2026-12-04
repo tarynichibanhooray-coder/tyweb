@@ -130,6 +130,26 @@ export default function RandoPage() {
   const [showComposer, setShowComposer] = useState(false);
   const [shareStatus, setShareStatus] = useState(null);
 
+  // Hearts: one per sentence per browser, remembered in localStorage (the
+  // server rate-limits per IP). The count itself isn't shown — it's
+  // collected so favorites can be found later.
+  const HEARTED_KEY = 'rando-hearted';
+  const [hearted, setHearted] = useState(() => new Set());
+  useEffect(() => {
+    try {
+      setHearted(new Set(JSON.parse(localStorage.getItem(HEARTED_KEY) || '[]')));
+    } catch (err) {
+      // storage unavailable (private mode etc.) — hearts just won't persist
+    }
+  }, []);
+  const persistHearted = (set) => {
+    try {
+      localStorage.setItem(HEARTED_KEY, JSON.stringify([...set].slice(-500)));
+    } catch (err) {
+      // ignore
+    }
+  };
+
   // Detected post-mount, not during initial render — navigator isn't
   // available on the server, so reading it during render would mismatch
   // the server-rendered (English) HTML against the client's first paint.
@@ -145,6 +165,32 @@ export default function RandoPage() {
     server_error: strings.errorServer,
     network: strings.errorNetwork,
   };
+
+  const isHearted = !!active && hearted.has(active.id);
+
+  async function handleHeart() {
+    if (!active || hearted.has(active.id)) return;
+    const id = active.id;
+    const next = new Set([...hearted, id]); // optimistic
+    setHearted(next);
+    persistHearted(next);
+    try {
+      const res = await fetch('/api/rando/heart', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      if (!res.ok) throw new Error(`heart failed: ${res.status}`);
+    } catch (err) {
+      console.error(err);
+      setHearted((prev) => {
+        const reverted = new Set(prev);
+        reverted.delete(id);
+        persistHearted(reverted); // idempotent, safe if React runs this twice
+        return reverted;
+      });
+    }
+  }
 
   async function handleShare() {
     const shareData = { title: 'Rando', text: strings.shareText, url: window.location.href };
@@ -288,6 +334,42 @@ export default function RandoPage() {
               </button>
             </>
           )}
+          <button
+            onClick={handleHeart}
+            disabled={!active}
+            aria-label={strings.heart}
+            aria-pressed={isHearted}
+            title={strings.heart}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: 36,
+              height: 36,
+              padding: 0,
+              borderRadius: 8,
+              border: '1px solid rgba(255,255,255,0.25)',
+              background: 'rgba(255,255,255,0.06)',
+              color: isHearted ? '#ff4d8d' : 'rgba(255,255,255,0.6)',
+              cursor: active && !isHearted ? 'pointer' : 'default',
+              opacity: active ? 1 : 0.4,
+              transition: 'color 0.2s ease, background 0.2s ease',
+            }}
+            onMouseEnter={(e) => {
+              if (isHearted) return;
+              e.currentTarget.style.color = 'rgba(255,255,255,0.95)';
+              e.currentTarget.style.background = 'rgba(255,255,255,0.12)';
+            }}
+            onMouseLeave={(e) => {
+              if (isHearted) return;
+              e.currentTarget.style.color = 'rgba(255,255,255,0.6)';
+              e.currentTarget.style.background = 'rgba(255,255,255,0.06)';
+            }}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill={isHearted ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+            </svg>
+          </button>
           <button
             onClick={handleShare}
             aria-label={strings.share}
