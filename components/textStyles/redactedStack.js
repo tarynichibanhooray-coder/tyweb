@@ -15,6 +15,8 @@ const FADE_MS = 600;
 // line by line, left to right, like someone redacting by hand.
 const REDRAW_START_MS = REVEAL_END_MS + FADE_MS + 3000;
 const REDRAW_MS = 5000;
+const HOLD_COVERED_MS = 1000; // fully redrawn, before the next reveal
+const CYCLE_MS = REDRAW_START_MS + REDRAW_MS + HOLD_COVERED_MS;
 const PEN_LIFT_PX = 60; // pause between lines, counted as extra stroke length
 
 // Spring per line: stiffness, damping (low = wobbly), and pointer drive.
@@ -152,9 +154,13 @@ export function mount(el, text) {
   // Reveal schedule: every visible token (spaces dropped at line breaks are
   // no longer in the DOM) gets a random lift time in the window.
   const shown = lines.flat();
-  const times = shown.map(() => REVEAL_START_MS + Math.random() * (REVEAL_END_MS - REVEAL_START_MS));
-  times[Math.floor(Math.random() * times.length)] = REVEAL_END_MS; // the window is used in full
-  shown.forEach((t, i) => { t.revealAt = times[i]; t.revealed = false; });
+  // A fresh random order each cycle.
+  function scheduleReveal() {
+    const times = shown.map(() => REVEAL_START_MS + Math.random() * (REVEAL_END_MS - REVEAL_START_MS));
+    times[Math.floor(Math.random() * times.length)] = REVEAL_END_MS; // the window is used in full
+    shown.forEach((t, i) => { t.revealAt = times[i]; t.revealed = false; });
+  }
+  scheduleReveal();
 
   // Redraw path: one continuous marker run through every line in reading
   // order, with a short pen lift between lines. Each token owns a stretch
@@ -172,12 +178,31 @@ export function mount(el, text) {
   const runTotal = Math.max(1, run);
 
   const pointer = trackPointer(el);
-  const start = performance.now();
-  let last = start;
+  let cycleStart = performance.now();
+  let last = cycleStart;
   let raf = requestAnimationFrame(tick);
 
+  // Start the next cycle: the marker strokes become the bars again (swapped
+  // instantly, so nothing visibly changes), and the reveal begins anew.
+  function restartCycle(now) {
+    shown.forEach((t) => {
+      t.span.style.transition = 'none';
+      t.span.style.background = INK;
+      t.span.style.boxShadow = 'inset -1px 0 0 rgba(255,255,255,0.22)';
+      t.drawn = 0;
+      t.marker.style.transform = `scaleX(0) rotate(${t.tilt.toFixed(2)}deg)`;
+    });
+    void block.offsetWidth; // apply the swap before transitions come back
+    shown.forEach((t) => {
+      t.span.style.transition = `background-color ${FADE_MS}ms ease, box-shadow ${FADE_MS}ms ease`;
+    });
+    scheduleReveal();
+    cycleStart = now;
+  }
+
   function tick(now) {
-    const elapsed = now - start;
+    if (now - cycleStart >= CYCLE_MS) restartCycle(now);
+    const elapsed = now - cycleStart;
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
 
