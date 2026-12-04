@@ -11,6 +11,11 @@ const INK = '#0a0a0a';
 const REVEAL_START_MS = 800; // first bar lifts
 const REVEAL_END_MS = 14_400; // last bar starts lifting (fully clear by 15s)
 const FADE_MS = 600;
+// Three seconds after the last bar is gone, a marker draws them back on,
+// line by line, left to right, like someone redacting by hand.
+const REDRAW_START_MS = REVEAL_END_MS + FADE_MS + 3000;
+const REDRAW_MS = 5000;
+const PEN_LIFT_PX = 60; // pause between lines, counted as extra stroke length
 
 // Spring per line: stiffness, damping (low = wobbly), and pointer drive.
 const SPRING_K = 90;
@@ -56,8 +61,24 @@ export function mount(el, text) {
     // Thin light seams between bars, as in the reference.
     span.style.boxShadow = 'inset -1px 0 0 rgba(255,255,255,0.22)';
     span.style.transition = `background-color ${FADE_MS}ms ease, box-shadow ${FADE_MS}ms ease`;
+    span.style.position = 'relative';
+    // Marker stroke for the redraw: grows from the left, slightly uneven
+    // edges and a rounded tip so it reads as hand-drawn rather than a box.
+    const marker = document.createElement('span');
+    marker.style.position = 'absolute';
+    marker.style.left = '-1px';
+    marker.style.right = '-1px';
+    marker.style.top = `${(-0.02 + Math.random() * 0.06).toFixed(3)}em`;
+    marker.style.bottom = `${(-0.02 + Math.random() * 0.06).toFixed(3)}em`;
+    marker.style.background = INK;
+    marker.style.opacity = '0.96';
+    marker.style.borderRadius = '2px 45% 45% 2px / 2px 50% 50% 2px';
+    marker.style.transformOrigin = 'left center';
+    marker.style.transform = `scaleX(0) rotate(${((Math.random() - 0.5) * 1.2).toFixed(2)}deg)`;
+    marker.style.pointerEvents = 'none';
+    span.appendChild(marker);
     measureLine.appendChild(span);
-    return { span, isSpace };
+    return { span, marker, isSpace, tilt: (Math.random() - 0.5) * 1.2 };
   });
   tokens.forEach((t) => { t.w = t.span.offsetWidth; });
   const lineH = measureLine.offsetHeight || 20;
@@ -135,6 +156,21 @@ export function mount(el, text) {
   times[Math.floor(Math.random() * times.length)] = REVEAL_END_MS; // the window is used in full
   shown.forEach((t, i) => { t.revealAt = times[i]; t.revealed = false; });
 
+  // Redraw path: one continuous marker run through every line in reading
+  // order, with a short pen lift between lines. Each token owns a stretch
+  // [from, to] of that run, in px.
+  let run = 0;
+  lines.forEach((lineTokens, li) => {
+    if (li > 0) run += PEN_LIFT_PX;
+    lineTokens.forEach((t) => {
+      t.drawFrom = run;
+      run += t.w;
+      t.drawTo = run;
+      t.drawn = 0;
+    });
+  });
+  const runTotal = Math.max(1, run);
+
   const pointer = trackPointer(el);
   const start = performance.now();
   let last = start;
@@ -152,6 +188,20 @@ export function mount(el, text) {
         t.span.style.boxShadow = 'inset -1px 0 0 rgba(255,255,255,0)';
       }
     });
+
+    if (elapsed >= REDRAW_START_MS) {
+      // Eased over the whole run: the marker starts slow, speeds up, and
+      // slows into the final stroke.
+      const k = Math.min(1, (elapsed - REDRAW_START_MS) / REDRAW_MS);
+      const pos = (k * k * (3 - 2 * k)) * runTotal;
+      shown.forEach((t) => {
+        const d = Math.max(0, Math.min(1, (pos - t.drawFrom) / Math.max(1, t.drawTo - t.drawFrom)));
+        if (d !== t.drawn) {
+          t.drawn = d;
+          t.marker.style.transform = `scaleX(${d.toFixed(3)}) rotate(${t.tilt.toFixed(2)}deg)`;
+        }
+      });
+    }
 
     const p = pointer.sample();
     const elRect = el.getBoundingClientRect();
