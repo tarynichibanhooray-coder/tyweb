@@ -63,7 +63,7 @@ export function mount(el, text) {
     span.style.transition = `background-color ${FADE_MS}ms ease, box-shadow ${FADE_MS}ms ease`;
     span.style.position = 'relative';
     // Marker stroke for the redraw: grows from the left, slightly uneven
-    // edges and a rounded tip so it reads as hand-drawn rather than a box.
+    // edges and tilt so it reads as hand-drawn rather than a box.
     const marker = document.createElement('span');
     marker.style.position = 'absolute';
     marker.style.left = '-1px';
@@ -72,7 +72,7 @@ export function mount(el, text) {
     marker.style.bottom = `${(-0.02 + Math.random() * 0.06).toFixed(3)}em`;
     marker.style.background = INK;
     marker.style.opacity = '0.96';
-    marker.style.borderRadius = '2px 45% 45% 2px / 2px 50% 50% 2px';
+    marker.style.borderRadius = '1px';
     marker.style.transformOrigin = 'left center';
     marker.style.transform = `scaleX(0) rotate(${((Math.random() - 0.5) * 1.2).toFixed(2)}deg)`;
     marker.style.pointerEvents = 'none';
