@@ -1,6 +1,6 @@
 // Direct reference: the "NOISE_TYPE_WAVES" technical-sample print — a dense
-// monospace wall of one repeated sentence (left half reading forward, right
-// half mirrored back toward the centre) with an open negative-space shape
+// monospace wall of one repeated sentence (right half reading forward, left
+// half mirrored so it reads backward) with an open negative-space shape
 // carved out of the middle, characters smearing where they meet its edge.
 // Here the open space is a single line tracing a woman in profile, her
 // face filling the frame and her shoulders running off the bottom. She is
@@ -329,8 +329,10 @@ export function mount(el, text) {
       colBoost[c] = (colBoost[c] || 0) + dt * DISTURB_FALL_ROWS_PER_SEC * colNear * colNear * p.presence;
       const scroll = tRaw * FLOW_ROWS_PER_SEC + stagger + colBoost[c];
       const frac = scroll % 1;
-      const mirrored = c >= cols / 2;
-      const cc = mirrored ? cols - 1 - c : c;
+      // Right half reads forward from the centre; left half is its mirror,
+      // reading backward (left to right) toward the centre.
+      const half = Math.ceil(cols / 2);
+      const cc = c < half ? half - 1 - c : c - half;
 
       for (let r = -1; r < rows; r++) {
         const y = (r + frac) * cellH;
