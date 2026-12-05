@@ -2,189 +2,249 @@
 // monospace wall of one repeated sentence (left half reading forward, right
 // half mirrored back toward the centre) with an open negative-space shape
 // carved out of the middle, characters smearing where they meet its edge.
-// Here the carved-out shape is a woman's silhouette dancing continuously,
-// belly-dance style — hip circles, counter-moving shoulders, a head slide
-// and snake arms flowing through a loop of shapes, never stopping — while
-// every column of characters keeps flowing downward at a slightly
-// staggered phase, so rows ripple but stay readable.
+// Here the open space is a single line tracing a woman in profile, her
+// face filling the frame and her shoulders running off the bottom. She is
+// speaking or singing:
+// her jaw opens and closes in syllables, her head lifts slightly with the
+// voice, and thin wisps of breath leave her mouth, curling outward,
+// rising and dissolving. Every column of characters keeps flowing downward at a
+// slightly staggered phase, so rows ripple but stay readable.
 import { createNoise2D } from 'simplex-noise';
 import { trackPointer } from './util/pointer';
 
 const HEIGHT = 520;
 const ACCENT = '#d0623a';
 const FLOW_ROWS_PER_SEC = 1.1;
-const EDGE = 0.035; // band (in figure units) outside the silhouette where characters smear
-const HIP_CIRCLE_HZ = 0.55; // hip circles per second
-const ARM_SHAPES_PER_SEC = 0.33; // how quickly the arms flow from shape to shape
+const EDGE = 0.035; // band (in figure units) beside the line where characters smear
+// Her outline is an open brush stroke: thin along the lit front of the
+// face, swelling toward the back of the head and neck.
+const LINE_THIN = 0.014;
+const LINE_THICK = 0.05;
+// Inside her, the text thins out toward the back, so she is lit from the
+// front and falls into darkness behind (figure x where shading starts / its width).
+const SHADE_FROM_X = 0.14;
+const SHADE_WIDTH = 0.38;
+const SHADE_MAX = 0.92; // fraction of characters gone at the darkest
+// Hair, inside her outline: black space over the scalp, with a hairline
+// across the top of the forehead, a sideburn, and hair wrapping around
+// the ear (which stays text). [u, v] profile units, like OUTLINE.
+const HAIR = [
+  [0.6, -0.2], [0.4, 0.15], [0.3, 0.2], [0.22, 0.27], // hairline across the forehead
+  [0.16, 0.36], [0.1, 0.48], [0.08, 0.6], // temple, sideburn
+  [0.02, 0.62], [0.02, 0.52], [-0.06, 0.48], [-0.15, 0.53], // over the top of the ear
+  [-0.17, 0.7], [-0.13, 0.84], // behind the ear
+  [-0.2, 0.98], [-0.32, 1.1], [-0.8, 1.2], [-0.8, -0.2], // down to the nape
+];
+const EAR = [-0.04, 0.66, 0.075, 0.11]; // centre u, v and radii; text inside the hair
+const HAIR_SOFT = 0.03; // figure units over which the hairline fades into skin
+const ORIGIN_X = 0.4; // figure's x origin as a fraction of the width (room for her breath on the right)
+const SYLLABLES_PER_SEC = 0.55; // pace of the jaw opening and closing
+const PHRASES_PER_SEC = 0.25; // how often she moves between speaking and pausing
+const PROFILE_SCALE = 0.5; // profile units -> figure units (her head fills the height)
+const PROFILE_TOP = 0.03; // where the crown sits
+const HEAD_PIVOT = [0.0, 1.05]; // (profile units) the head tilts around the top of the neck
+const NECK_PIVOT = [-0.1, 1.32]; // (profile units) the neck sways from its base; shoulders stay still
+const CHIN_LIFT = -0.08; // radians; her head rests slightly raised
+const MOUTH = [0.45, 0.72]; // (profile units) between the lips
+const PUFF_HZ = 6; // wisps of breath leaving the mouth per second
+const PUFF_LIFE_S = 2.4;
+const WISP_SEGMENTS = 6; // trail pieces per wisp
+const WISP_STEP_S = 0.12; // how far back in its path each piece reaches
 const DISTURB_PX = 90; // how far the pointer's disturbance reaches
 const DISTURB_PUSH_PX = 26; // max sideways push for characters right at the pointer
 const DISTURB_FALL_ROWS_PER_SEC = 6; // extra fall speed for columns under the pointer
 
-// Arm shapes the dance flows through, in order, on a closed spline (no
-// stopping at any of them). Elbow/hand positions in figure units, relative
-// to shoulders at x ±0.15, y 0.31 (the dance shifts them sideways).
-const ARM_SHAPES = [
-  { lE: [-0.22, 0.2], lH: [-0.07, 0.06], rE: [0.22, 0.2], rH: [0.07, 0.06] }, // framed overhead
-  { lE: [-0.29, 0.3], lH: [-0.42, 0.22], rE: [0.29, 0.34], rH: [0.42, 0.42] }, // wave out to the sides
-  { lE: [-0.24, 0.2], lH: [-0.2, 0.05], rE: [0.27, 0.44], rH: [0.16, 0.55] }, // left up, right at hip
-  { lE: [-0.25, 0.24], lH: [-0.08, 0.13], rE: [0.3, 0.31], rH: [0.43, 0.25] }, // framing the head
-  { lE: [-0.27, 0.44], lH: [-0.16, 0.55], rE: [0.24, 0.2], rH: [0.2, 0.05] }, // right up, left at hip
-  { lE: [-0.28, 0.38], lH: [-0.41, 0.45], rE: [0.28, 0.38], rH: [0.41, 0.45] }, // low and open
+// Her outline, facing right: [u, v, jaw]. u/v are profile units (crown at
+// v 0, chin near v 0.92); jaw (0..1) is how much a point moves with the
+// opening jaw. Front of the face first, then down the throat into her
+// shoulders (running off the bottom), and up the nape to the back of the head.
+const OUTLINE = [
+  [0.0, 0.0, 0], [0.2, 0.03, 0], [0.34, 0.12, 0], [0.41, 0.25, 0], // crown, forehead
+  [0.43, 0.37, 0], [0.415, 0.425, 0], // brow, bridge of the nose
+  [0.45, 0.5, 0], [0.5, 0.58, 0], [0.505, 0.605, 0], [0.47, 0.635, 0], // nose
+  [0.445, 0.655, 0], [0.46, 0.695, 0], // philtrum, upper lip
+  [0.44, 0.72, 0.5], // between the lips
+  [0.455, 0.75, 1], [0.425, 0.785, 1], // lower lip
+  [0.45, 0.845, 1], [0.44, 0.9, 1], [0.375, 0.945, 1], // a fuller chin, in line with the lips
+  [0.24, 0.965, 0.7], [0.16, 1.0, 0.3], // firm jawline, then a clean turn into the throat
+  [0.15, 1.06, 0], [0.13, 1.17, 0], [0.16, 1.28, 0], // throat
+  [0.32, 1.42, 0], [0.55, 1.55, 0], [0.7, 1.77, 0], [0.75, 2.5, 0], // collarbone, front shoulder
+  [-1.1, 2.5, 0], [-1.0, 1.77, 0], [-0.75, 1.54, 0], [-0.45, 1.42, 0], // back shoulder
+  [-0.34, 1.29, 0], [-0.32, 1.14, 0], // back of the neck
+  [-0.35, 1.0, 0], [-0.45, 0.8, 0], [-0.48, 0.55, 0], [-0.42, 0.3, 0], [-0.3, 0.1, 0], [-0.15, 0.02, 0], // back of the head
 ];
-
-// Closed Catmull-Rom through ARM_SHAPES at phase u (1 = one shape), so
-// the arms pass through each shape with momentum instead of easing to a stop.
-function armsAt(u) {
-  const n = ARM_SHAPES.length;
-  const i = Math.floor(u);
-  const f = u - i;
-  const at = (k) => ARM_SHAPES[((i + k) % n + n) % n];
-  const [p0, p1, p2, p3] = [at(-1), at(0), at(1), at(2)];
-  const out = {};
-  for (const key of Object.keys(p1)) {
-    out[key] = [0, 1].map((c) => {
-      const a = p0[key][c], b = p1[key][c], cc = p2[key][c], d = p3[key][c];
-      return 0.5 * (2 * b + (cc - a) * f + (2 * a - 5 * b + 4 * cc - d) * f * f + (3 * b - a - 3 * cc + d) * f * f * f);
-    });
-  }
-  return out;
-}
-
-// The whole dance at time t (seconds). Hips trace a circle — side shift
-// with the lift a quarter-cycle ahead — over planted feet; shoulders
-// counter-move a little; the head slides; the hands ripple (snake arms).
-function dancePose(t, armPhase) {
-  const w = 2 * Math.PI * HIP_CIRCLE_HZ * t;
-  const hipX = 0.055 * Math.sin(w);
-  const lift = 0.022 * Math.cos(w); // > 0: left hip up
-  const shoulderX = -0.015 * Math.sin(w);
-  const headX = shoulderX + 0.022 * Math.sin(2 * Math.PI * 0.35 * t);
-
-  const arms = armsAt(armPhase);
-  const ripple = (side, amt) => [
-    amt * 0.7 * Math.cos(2 * Math.PI * 0.8 * t + side),
-    amt * Math.sin(2 * Math.PI * 0.8 * t + side),
-  ];
-  const shift = (pt, [dx, dy]) => [pt[0] + shoulderX + dx, pt[1] + dy];
-  const liftL = Math.max(0, lift) / 0.022; // 0..1, bend in the raised hip's knee
-  const liftR = Math.max(0, -lift) / 0.022;
-
-  return {
-    shoulderX,
-    hipX,
-    headX,
-    hipY: [0.62 - lift, 0.62 + lift], // [left, right]
-    joints: {
-      lE: shift(arms.lE, ripple(0, 0.012)),
-      lH: shift(arms.lH, ripple(0.8, 0.022)),
-      rE: shift(arms.rE, ripple(Math.PI, 0.012)),
-      rH: shift(arms.rH, ripple(Math.PI + 0.8, 0.022)),
-      lK: [-0.08 + hipX * 0.5 + 0.035 * liftL, 0.79],
-      lA: [-0.085, 0.96],
-      rK: [0.08 + hipX * 0.5 - 0.035 * liftR, 0.79],
-      rA: [0.085, 0.96],
-    },
-  };
-}
+const SUBDIV = 6; // spline samples per outline segment
 
 function smin(a, b, k) {
   const h = Math.max(0, Math.min(1, 0.5 + (0.5 * (b - a)) / k));
   return b + (a - b) * h - k * h * (1 - h);
 }
 
-function circle(x, y, cx, cy, r) {
-  return Math.hypot(x - cx, y - cy) - r;
-}
-
-function ellipse(x, y, cx, cy, rx, ry) {
-  // Approximate distance, good enough near the boundary.
-  const k = Math.hypot((x - cx) / rx, (y - cy) / ry);
-  return (k - 1) * Math.min(rx, ry);
-}
-
-// Capsule whose radius tapers from r1 at a to r2 at b (Inigo Quilez's
-// round cone, in 2D) — used for the limbs so thighs narrow to ankles.
-function roundCone(x, y, ax, ay, bx, by, r1, r2) {
-  const bax = bx - ax, bay = by - ay;
-  const l2 = bax * bax + bay * bay;
-  const rr = r1 - r2;
-  const a2 = l2 - rr * rr;
-  const il2 = 1 / l2;
-  const pax = x - ax, pay = y - ay;
-  const yy = pax * bax + pay * bay;
-  const z = yy - l2;
-  const qx = pax * l2 - bax * yy, qy = pay * l2 - bay * yy;
-  const x2 = qx * qx + qy * qy;
-  const y2 = yy * yy * l2;
-  const z2 = z * z * l2;
-  const k = Math.sign(rr) * rr * rr * x2;
-  if (Math.sign(z) * a2 * z2 > k) return Math.sqrt(x2 + z2) * il2 - r2;
-  if (Math.sign(yy) * a2 * y2 < k) return Math.sqrt(x2 + y2) * il2 - r1;
-  return (Math.sqrt(x2 * a2 * il2) + yy * rr) * il2 - r1;
-}
-
 function capsule(x, y, ax, ay, bx, by, r) {
   const px = x - ax, py = y - ay, dx = bx - ax, dy = by - ay;
-  const h = Math.max(0, Math.min(1, (px * dx + py * dy) / (dx * dx + dy * dy)));
+  const h = Math.max(0, Math.min(1, (px * dx + py * dy) / (dx * dx + dy * dy || 1)));
   return Math.hypot(px - dx * h, py - dy * h) - r;
 }
 
-// Signed distance to the figure (negative inside). x is centred on the
-// figure in height units, y runs 0 (top) .. 1 (bottom). `p` is the pose.
-function figure(x, y, p) {
-  // Body: a half-width profile down a spine that bends from the shoulders'
-  // position to the hips' (so the hips can move under a steadier chest).
-  const bendS = Math.max(0, Math.min(1, (y - 0.31) / 0.31));
-  const spineX = p.shoulderX + (p.hipX - p.shoulderX) * bendS * bendS * (3 - 2 * bendS);
-  const prof = [
-    [0.27, 0.0], [0.29, 0.045], [0.31, 0.16], [0.4, 0.13], [0.49, 0.095],
-    [0.6, 0.145 + p.hip], [0.65, 0.14 + p.hip],
-  ];
-  let body = Infinity;
-  if (y >= prof[0][0] && y <= prof[prof.length - 1][0]) {
-    let i = 0;
-    while (y > prof[i + 1][0]) i++;
-    const [y0, w0] = prof[i];
-    const [y1, w1] = prof[i + 1];
-    const s = (y - y0) / (y1 - y0);
-    const hw = w0 + (w1 - w0) * s * s * (3 - 2 * s);
-    body = Math.abs(x - spineX) - hw;
-  } else {
-    const [edgeY, edgeW] = y < prof[0][0] ? prof[0] : prof[prof.length - 1];
-    body = Math.max(Math.abs(y - edgeY), Math.abs(x - spineX) - edgeW);
+function smoothstep(p) {
+  const c = Math.max(0, Math.min(1, p));
+  return c * c * (3 - 2 * c);
+}
+
+// Rotates (x, y) around (px, py) by angle a.
+function rotateAround(x, y, px, py, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  const dx = x - px, dy = y - py;
+  return [px + dx * c - dy * s, py + dx * s + dy * c];
+}
+
+// How open the mouth is at time t (0..1), in uneven syllables grouped
+// into phrases, with short pauses between them where her mouth rests
+// closed.
+function openAt(t, noise, voice) {
+  const syl = (noise(7, t * SYLLABLES_PER_SEC) + 1) / 2;
+  const speaking = smoothstep((noise(13, t * PHRASES_PER_SEC) + 0.5) / 0.2);
+  return Math.min(1, smoothstep(syl) * speaking * (0.8 + 0.4 * voice) + 0.25 * voice);
+}
+
+// Profile units -> figure units, with the jaw open, the head tilted and
+// the neck bent. The bend grows gradually up the neck, so it curves like
+// a swan's rather than hinging.
+function placePoint(u, v, jaw, open, tilt, bend) {
+  const drop = jaw * open;
+  let x = u - drop * 0.02;
+  let y = v + drop * 0.07;
+  const headWeight = smoothstep((1.25 - v) / 0.35);
+  [x, y] = rotateAround(x, y, HEAD_PIVOT[0], HEAD_PIVOT[1], tilt * headWeight);
+  const neckWeight = smoothstep((NECK_PIVOT[1] + 0.05 - v) / 0.45);
+  [x, y] = rotateAround(x, y, NECK_PIVOT[0], NECK_PIVOT[1], bend * neckWeight);
+  return [x * PROFILE_SCALE, PROFILE_TOP + y * PROFILE_SCALE];
+}
+
+// The pose at time t: her outline (a smooth closed polygon) and the wisps
+// of air currently in flight. `voice` (0..1, from taps) makes her louder.
+function voicePose(t, noise, voice) {
+  const open = openAt(t, noise, voice);
+  // Chin rests raised, lifting further when louder; the neck leans and
+  // sways slowly forward and back.
+  const tilt = CHIN_LIFT + 0.035 * Math.sin(2 * Math.PI * 0.12 * t) - 0.05 * open;
+  const bend = 0.03 + 0.025 * Math.sin(2 * Math.PI * 0.07 * t) + 0.015 * noise(11, t * 0.2);
+
+  // Closed Catmull-Rom through the outline, sampled into a polygon.
+  const pts = OUTLINE.map(([u, v, jaw]) => placePoint(u, v, jaw, open, tilt, bend));
+  const n = pts.length;
+  const xs = [];
+  const ys = [];
+  for (let i = 0; i < n; i++) {
+    const p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
+    for (let k = 0; k < SUBDIV; k++) {
+      const f = k / SUBDIV;
+      for (const [out, c] of [[xs, 0], [ys, 1]]) {
+        const a = p0[c], b = p1[c], cc = p2[c], d = p3[c];
+        out.push(0.5 * (2 * b + (cc - a) * f + (2 * a - 5 * b + 4 * cc - d) * f * f + (3 * b - a - 3 * cc + d) * f * f * f));
+      }
+    }
   }
+  const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 
-  const headX = p.headX;
-  const head = ellipse(x, y, headX, 0.14, 0.062, 0.078);
-  const neck = capsule(x, y, headX * 0.6 + p.shoulderX * 0.4, 0.2, p.shoulderX, 0.29, 0.03);
-  // Long hair falling behind the head, swinging with the pose.
-  const hair = capsule(x, y, headX + 0.01, 0.12, headX + p.hair, 0.36, 0.06);
+  // Breath: thin wisps of air. Each leaves the mouth as strong as the voice
+  // was at that moment and follows its own drifting, curling path (slowing
+  // as it goes, rising a little); it's drawn as a short tapering trail of
+  // where it has just been, so it reads as flowing air rather than blobs.
+  const [mx, my] = placePoint(MOUTH[0], MOUTH[1], 0.5, open, tilt, bend);
+  const segs = []; // [ax, ay, bx, by, r]
+  const newest = Math.floor(t * PUFF_HZ);
+  for (let i = newest; i > newest - Math.ceil(PUFF_LIFE_S * PUFF_HZ) - 1; i--) {
+    const born = i / PUFF_HZ;
+    const age = t - born;
+    if (age < 0 || age > PUFF_LIFE_S) continue;
+    const loud = openAt(born, noise, voice);
+    if (loud < 0.15) continue; // no breath while the mouth is closed
+    const dir = -0.06 + noise(i * 0.7, 1) * 0.45; // a wide fan
+    const at = (a) => {
+      const k = a / PUFF_LIFE_S;
+      const dist = 0.34 * (1 - Math.exp(-a * 1.4));
+      const curl = (noise(i * 0.7, a * 0.7) * 0.08 + Math.sin(a * 3 + i) * 0.02) * k;
+      return [
+        mx + Math.cos(dir) * dist - Math.sin(dir) * curl,
+        my + Math.sin(dir) * dist + Math.cos(dir) * curl - 0.015 * a * a,
+      ];
+    };
+    const k = age / PUFF_LIFE_S;
+    const strength = (0.5 + 0.5 * loud) * Math.sqrt(Math.sin(Math.PI * Math.min(1, k * 1.05)));
+    let prev = at(age);
+    for (let j = 1; j <= WISP_SEGMENTS; j++) {
+      const next = at(Math.max(0, age - j * WISP_STEP_S));
+      const r = 0.022 * strength * (1 - (j - 1) / WISP_SEGMENTS);
+      if (r > 0.002) segs.push([prev[0], prev[1], next[0], next[1], r]);
+      prev = next;
+    }
+  }
+  const wispBox = segs.length ? [
+    Math.min(...segs.map((q) => Math.min(q[0], q[2]))), Math.min(...segs.map((q) => Math.min(q[1], q[3]))),
+    Math.max(...segs.map((q) => Math.max(q[0], q[2]))), Math.max(...segs.map((q) => Math.max(q[1], q[3]))),
+  ] : null;
+  const hair = HAIR.map(([u, v]) => placePoint(u, v, 0, open, tilt, bend));
+  const [ex, ey] = placePoint(EAR[0], EAR[1], 0, open, tilt, bend);
+  return {
+    xs, ys, box, segs, wispBox,
+    hairXs: hair.map((q) => q[0]), hairYs: hair.map((q) => q[1]),
+    ear: [ex, ey, EAR[2] * PROFILE_SCALE, EAR[3] * PROFILE_SCALE],
+  };
+}
 
-  // Arms: shoulder -> elbow -> hand, from the current dance pose.
-  const sh = 0.31;
-  const { lE, lH, rE, rH, lK, lA, rK, rA } = p.joints;
-  const armL = Math.min(
-    capsule(x, y, -0.15 + p.shoulderX, sh, lE[0], lE[1], 0.032),
-    capsule(x, y, lE[0], lE[1], lH[0], lH[1], 0.027),
-  );
-  const armR = Math.min(
-    capsule(x, y, 0.15 + p.shoulderX, sh, rE[0], rE[1], 0.032),
-    capsule(x, y, rE[0], rE[1], rH[0], rH[1], 0.027),
-  );
+// Signed distance to a closed polygon (Inigo Quilez's sdPolygon).
+function polygon(x, y, xs, ys) {
+  const n = xs.length;
+  let d = (x - xs[0]) ** 2 + (y - ys[0]) ** 2;
+  let s = 1;
+  for (let i = 0, j = n - 1; i < n; j = i, i++) {
+    const ex = xs[j] - xs[i], ey = ys[j] - ys[i];
+    const wx = x - xs[i], wy = y - ys[i];
+    const h = Math.max(0, Math.min(1, (wx * ex + wy * ey) / (ex * ex + ey * ey)));
+    const bx = wx - ex * h, by = wy - ey * h;
+    d = Math.min(d, bx * bx + by * by);
+    const c1 = y >= ys[i], c2 = y < ys[j], c3 = ex * wy > ey * wx;
+    if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) s = -s;
+  }
+  return s * Math.sqrt(d);
+}
 
-  // Legs: hip -> knee -> ankle, tapering; hip joints ride the hip circle.
-  const legs = [[-1, lK, lA, p.hipY[0]], [1, rK, rA, p.hipY[1]]].map(([side, knee, ankle, hipY]) => Math.min(
-    roundCone(x, y, side * 0.075 + p.hipX, hipY, knee[0], knee[1], 0.07, 0.047),
-    roundCone(x, y, knee[0], knee[1], ankle[0], ankle[1], 0.047, 0.026),
-  ));
-
-  let d = smin(body, neck, 0.03);
-  d = smin(d, legs[0], 0.03);
-  d = smin(d, legs[1], 0.03);
-  d = smin(d, head, 0.02);
-  d = smin(d, hair, 0.04);
-  d = smin(d, armL, 0.025);
-  d = smin(d, armR, 0.025);
+// Signed distance to the figure (negative inside). x is in figure units
+// from the figure's origin, y runs 0 (top) .. 1 (bottom). She faces right.
+// `out.inside` is set to whether the point is inside her outline.
+function figure(x, y, p, out) {
+  // Far outside her bounding box the box distance is enough (and cheap).
+  const [x0, y0, x1, y1] = p.box;
+  const boxD = Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1));
+  let d = boxD;
+  out.inside = false;
+  if (boxD <= LINE_THICK + EDGE) {
+    // The brush stroke along her outline is open; her face itself stays
+    // text (shaded in the render loop).
+    const polyD = polygon(x, y, p.xs, p.ys);
+    out.inside = polyD < 0;
+    if (out.inside) {
+      // Hair: how much of the text is gone here (0 on skin, ~1 in the
+      // hair), fading over a short band at the hairline.
+      const hairD = polygon(x, y, p.hairXs, p.hairYs);
+      const [ex, ey, erx, ery] = p.ear;
+      const inEar = Math.hypot((x - ex) / erx, (y - ey) / ery) < 1;
+      out.hair = inEar ? -1 : 0.96 * smoothstep(-hairD / HAIR_SOFT + 0.5); // -1: the ear, always text
+    } else {
+      out.hair = 0;
+    }
+    const back = smoothstep((SHADE_FROM_X - x) / SHADE_WIDTH);
+    const width = LINE_THIN + (LINE_THICK - LINE_THIN) * back + 0.004 * Math.sin(y * 23);
+    d = Math.abs(polyD) - width;
+  }
+  if (p.wispBox) {
+    const [wx0, wy0, wx1, wy1] = p.wispBox;
+    const wispBoxD = Math.hypot(Math.max(wx0 - x, 0, x - wx1), Math.max(wy0 - y, 0, y - wy1));
+    if (wispBoxD < EDGE * 2) {
+      for (const [ax, ay, bx, by, r] of p.segs) d = Math.min(d, capsule(x, y, ax, ay, bx, by, r));
+    }
+  }
   return d;
 }
 
@@ -218,12 +278,12 @@ export function mount(el, text) {
 
   // Pointer interaction: characters near the cursor/finger get pushed aside
   // and their columns fall faster, like a hand in the stream; tapping her
-  // makes her arms flow on to their next shape.
+  // makes her sing out louder for a moment.
   const pointer = trackPointer(el);
   const colBoost = []; // extra rows scrolled per column, accumulated
-  let armBoostTarget = 0; // extra arm-shape steps requested by taps
-  let armBoost = 0; // eased toward the target so taps never jump
+  let voice = 0; // 0..1, set by taps, fades back over a few seconds
   let lastTick = null;
+  const hit = { inside: false, hair: 0 }; // reused per cell by figure()
 
   const start = performance.now();
   let raf = requestAnimationFrame(tick);
@@ -235,7 +295,6 @@ export function mount(el, text) {
     const dt = lastTick === null ? 0 : Math.min(0.1, (now - lastTick) / 1000);
     lastTick = now;
     const p = pointer.sample();
-    const t = tRaw * 0.08;
     const w = Math.max(1, el.getBoundingClientRect().width);
     const h = HEIGHT;
     ctx.clearRect(0, 0, w, h);
@@ -250,20 +309,13 @@ export function mount(el, text) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    // Continuous dance; hip width breathes slightly and the hair swings
-    // against the hips.
     const figScale = 0.92; // figure height as a fraction of the canvas
     const figTop = (1 - figScale) / 2;
-    armBoost += (armBoostTarget - armBoost) * (1 - Math.exp(-dt * 2.5));
-    const dance = dancePose(tRaw, tRaw * ARM_SHAPES_PER_SEC + armBoost);
-    const pose = {
-      ...dance,
-      hip: noise(2, t) * 0.03,
-      hair: -dance.hipX * 0.8 + noise(5, t * 1.3) * 0.04,
-    };
+    voice *= Math.exp(-dt * 0.8);
+    const pose = voicePose(tRaw, noise, voice);
     const tap = pointer.takeTap();
-    if (tap && figure((tap.x - w / 2) / (h * figScale), (tap.y / h - figTop) / figScale, pose) < 0.02) {
-      armBoostTarget += 1;
+    if (tap && polygon((tap.x - w * ORIGIN_X) / (h * figScale), (tap.y / h - figTop) / figScale, pose.xs, pose.ys) < 0.02) {
+      voice = 1;
     }
 
     for (let c = 0; c < cols; c++) {
@@ -287,10 +339,16 @@ export function mount(el, text) {
         const ch = stream[((cc + k * 3) % L + L) % L];
         if (ch === ' ') continue;
 
-        const fx = (cx - w / 2) / (h * figScale);
+        const fx = (cx - w * ORIGIN_X) / (h * figScale);
         const fy = (y / h - figTop) / figScale;
-        const d = figure(fx, fy, pose);
-        if (d < 0) continue; // inside the silhouette: open space
+        const d = figure(fx, fy, pose, hit);
+        if (d < 0) continue; // on her outline or breath: open space
+        if (hit.inside) {
+          // Shading: characters drop out toward the back of her head. The
+          // threshold is fixed per character, so they stay put as they flow.
+          const shade = hit.hair < 0 ? 0 : Math.max(hit.hair, SHADE_MAX * smoothstep((SHADE_FROM_X - fx) / SHADE_WIDTH));
+          if (Math.abs(Math.sin(c * 12.9898 + k * 78.233) * 43758.5453) % 1 < shade) continue;
+        }
 
         const accentRow = ((k % 9) + 9) % 9 === 4;
         ctx.fillStyle = accentRow ? ACCENT : ink;
