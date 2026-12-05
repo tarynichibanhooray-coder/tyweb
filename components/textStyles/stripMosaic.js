@@ -15,12 +15,18 @@ export function mount(el, text) {
   el.textContent = '';
   el.style.position = 'relative';
   el.style.width = '100%';
+  // Enough strips to fill the screen top to bottom. The style area on
+  // /rando is 70vh tall, but its wrappers have no fixed height, so use
+  // that directly unless the container itself is taller.
+  const available = Math.max(el.getBoundingClientRect().height, window.innerHeight * 0.7);
+  const MIN_STRIPS = 7;
+  const MAX_STRIPS = 60;
 
-  const stripCount = 7;
-  const words = text.split(' ').filter(Boolean);
   const strips = [];
 
-  for (let i = 0; i < stripCount; i++) {
+  for (let i = 0; i < MAX_STRIPS; i++) {
+    // Stop once the strips reach the bottom (always at least MIN_STRIPS).
+    if (i >= MIN_STRIPS && el.scrollHeight >= available) break;
     const strip = document.createElement('div');
     const tone = TONES[i % TONES.length];
     strip.style.position = 'relative';

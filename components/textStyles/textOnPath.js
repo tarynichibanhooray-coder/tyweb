@@ -3,8 +3,10 @@
 // The curve is an OPEN path, and flubber's interpolate always closes a
 // shape with a trailing Z — wrong tool here (it's built for closed-blob
 // morphing, which is what it's used for elsewhere in this codebase).
-// simplex-noise drives each control point continuously instead, and a
-// quadratic-through-midpoints pass turns the points into a smooth curve.
+// simplex-noise drives each control point continuously instead — in both
+// x and y, so the curve can bend back on itself into C shapes and loops
+// and carry the letters upside down — and a quadratic-through-midpoints
+// pass turns the points into a smooth curve.
 import { createNoise2D } from 'simplex-noise';
 import { trackPointer } from './util/pointer';
 
@@ -129,7 +131,9 @@ export function mount(el, text) {
     const xEnd = W * 1.06;
     const pts = [];
     for (let i = 0; i <= CONTROL_COUNT; i++) {
-      const x = xStart + ((xEnd - xStart) / CONTROL_COUNT) * i;
+      // Each point also wanders sideways, far enough to pass its
+      // neighbours, which is what lets the curve fold back.
+      const x = xStart + ((xEnd - xStart) / CONTROL_COUNT) * i + noise(i * 0.8 + 300, t * 0.08) * (W * 0.55);
       // Amplitude scales with the actual available height instead of a
       // fixed 70px, so on a tall phone viewport it really wanders through
       // most of the vertical space rather than a small fixed band.
