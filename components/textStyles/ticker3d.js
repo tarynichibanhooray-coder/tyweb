@@ -5,7 +5,9 @@
 import * as THREE from 'three';
 import { trackPointer } from './util/pointer';
 
-const PALETTE = ['#ff4d8d', '#3fa7ff', '#39ff14'];
+// Each side's colour drifts slowly around the colour wheel, the two
+// sides staying on opposite hues so they never match.
+const HUE_CYCLE_S = 24; // seconds for a full trip around the wheel
 
 // A spiral in 3D space, parametrized 0..1 — the ribbon is extruded along
 // this curve.
@@ -155,15 +157,15 @@ export function mount(el, text) {
   // 1.5x the turns and height of the original spiral; camera pulled back to fit.
   const curve = new SpiralCurve(3.6, 1.1, 2.4, 7.5);
   const geometry = buildRibbonGeometry(curve, 330, 0.9, 0.12);
-  // One solid colour per side of the ribbon: two different palette colours,
-  // picked fresh each time the style mounts.
-  const frontIdx = Math.floor(Math.random() * PALETTE.length);
-  const backIdx = (frontIdx + 1 + Math.floor(Math.random() * (PALETTE.length - 1))) % PALETTE.length;
-  const textures = [frontIdx, backIdx].map((idx) => {
-    const tex = buildTextTexture(text || '...', PALETTE[idx]);
+  // One solid colour per side of the ribbon. The texture is white with
+  // dark text; the material colour tints the white, so changing it each
+  // frame recolours the side without rebuilding the texture.
+  const textures = [0, 1].map(() => {
+    const tex = buildTextTexture(text || '...', '#ffffff');
     tex.wrapS = THREE.RepeatWrapping;
     return tex;
   });
+  const hueStart = Math.random();
   const materials = textures.map((map) => new THREE.MeshStandardMaterial({
     map,
     roughness: 0.35,
@@ -210,6 +212,9 @@ export function mount(el, text) {
     const targetTilt = (p.y / p.h - 0.5) * 0.5 * p.presence;
     tilt += (targetTilt - tilt) * 0.08;
     ribbon.rotation.x = Math.sin(Date.now() * 0.0004) * 0.15 + tilt;
+    const hue = hueStart + performance.now() / 1000 / HUE_CYCLE_S;
+    materials[0].color.setHSL(hue % 1, 1, 0.6);
+    materials[1].color.setHSL((hue + 0.5) % 1, 1, 0.6);
     renderer.render(scene, camera);
     raf = requestAnimationFrame(tick);
   }
