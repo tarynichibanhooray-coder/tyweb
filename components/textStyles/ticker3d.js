@@ -136,7 +136,7 @@ export function mount(el, text) {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
-  camera.position.set(0, 0.5, 9);
+  camera.position.set(0, 0.5, 12.5);
   camera.lookAt(0, 0, 0);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -152,8 +152,9 @@ export function mount(el, text) {
   rim.position.set(-5, -3, 4);
   scene.add(rim);
 
-  const curve = new SpiralCurve(2.4, 1.1, 2.4, 5);
-  const geometry = buildRibbonGeometry(curve, 220, 0.9, 0.12);
+  // 1.5x the turns and height of the original spiral; camera pulled back to fit.
+  const curve = new SpiralCurve(3.6, 1.1, 2.4, 7.5);
+  const geometry = buildRibbonGeometry(curve, 330, 0.9, 0.12);
   // One solid colour per side of the ribbon: two different palette colours,
   // picked fresh each time the style mounts.
   const frontIdx = Math.floor(Math.random() * PALETTE.length);
