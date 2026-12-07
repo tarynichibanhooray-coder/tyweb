@@ -90,44 +90,63 @@ function StyleLayer({ styleIndex, text, leaving, className, style }) {
   );
 }
 
-export default function DailyStyleText({ text = '', className, style }) {
+export default function DailyStyleText({ text = '', className, style, styleOffset = 0 }) {
+  // `styleOffset` shifts this viewer ahead of the shared rotation (the
+  // "next view" arrow on /rando); 0 means everyone sees the same style.
+  const indexFor = (offset) => (((styleIndexAt() + offset) % STYLES.length) + STYLES.length) % STYLES.length;
   // One flat, keyed list: [...leaving, current]. Keeping every layer in the
   // same list is what lets a layer switch from current to leaving without
   // React remounting it (which would restart the style mid-fade).
-  const [layers, setLayers] = useState(() => [{ id: 0, styleIndex: styleIndexAt(), leaving: false }]);
+  const [layers, setLayers] = useState(() => [{ id: 0, styleIndex: indexFor(styleOffset), leaving: false }]);
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const textRef = useRef(text);
   textRef.current = text;
+  const offsetRef = useRef(styleOffset);
+  const nextIdRef = useRef(1);
+  const removalsRef = useRef([]);
+
+  // Fade the current layer out and the given style in. The list is built
+  // from the ref (and the ref updated at once) so quick repeated switches
+  // each see the latest list.
+  const switchTo = (next) => {
+    const cur = layersRef.current[layersRef.current.length - 1];
+    if (cur.styleIndex === next) return;
+    // Outgoing layer keeps the text it had, so it doesn't remount
+    // mid-fade if a new sentence arrives during the transition.
+    const nextLayers = [
+      ...layersRef.current.map((l) => (l.id === cur.id ? { ...l, leaving: true, text: textRef.current } : l)),
+      { id: nextIdRef.current++, styleIndex: next, leaving: false },
+    ];
+    layersRef.current = nextLayers;
+    setLayers(nextLayers);
+    removalsRef.current.push(setTimeout(() => setLayers((ls) => ls.filter((l) => l.id !== cur.id)), OUT_MS + 100));
+  };
 
   // Wake exactly at the next slot boundary rather than polling, so the
   // switch lands on time.
   useEffect(() => {
     let id;
-    const removals = [];
     const schedule = () => {
       const now = Date.now();
       id = setTimeout(() => {
-        const next = styleIndexAt();
-        const cur = layersRef.current[layersRef.current.length - 1];
-        if (cur.styleIndex !== next) {
-          // Outgoing layer keeps the text it had, so it doesn't remount
-          // mid-fade if a new sentence arrives during the transition.
-          setLayers((ls) => [
-            ...ls.map((l) => (l.id === cur.id ? { ...l, leaving: true, text: textRef.current } : l)),
-            { id: cur.id + 1, styleIndex: next, leaving: false },
-          ]);
-          removals.push(setTimeout(() => setLayers((ls) => ls.filter((l) => l.id !== cur.id)), OUT_MS + 100));
-        }
+        switchTo(indexFor(offsetRef.current));
         schedule();
       }, STYLE_ROTATION_MS - (now % STYLE_ROTATION_MS) + 50);
     };
     schedule();
     return () => {
       clearTimeout(id);
-      removals.forEach(clearTimeout);
+      removalsRef.current.forEach(clearTimeout);
     };
   }, []);
+
+  // The viewer asked for another view: switch now, with the same fade.
+  useEffect(() => {
+    if (offsetRef.current === styleOffset) return;
+    offsetRef.current = styleOffset;
+    switchTo(indexFor(styleOffset));
+  }, [styleOffset]);
 
   // Each layer is keyed by its own id so every slot gets a fresh element —
   // styles set inline CSS on their container (backgrounds, perspective,

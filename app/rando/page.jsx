@@ -154,6 +154,8 @@ export default function RandoPage() {
   // available on the server, so reading it during render would mismatch
   // the server-rendered (English) HTML against the client's first paint.
   const [langCode, setLangCode] = useState('en');
+  // How many views this viewer has skipped ahead of the shared rotation.
+  const [styleOffset, setStyleOffset] = useState(0);
   useEffect(() => {
     setLangCode(detectLanguage());
   }, []);
@@ -260,8 +262,39 @@ export default function RandoPage() {
         <DailyStyleText
           text={activeText || strings.emptyState}
           style={{ fontSize: 'clamp(18px, 4vw, 48px)', textAlign: 'center' }}
+          styleOffset={styleOffset}
         />
       </div>
+
+      {/* Discreet "next view": skips this viewer ahead to the next style. */}
+      <button
+        onClick={() => setStyleOffset((o) => o + 1)}
+        aria-label={strings.nextView}
+        title={strings.nextView}
+        style={{
+          position: 'fixed',
+          right: 14,
+          bottom: 14,
+          zIndex: 2,
+          width: 32,
+          height: 32,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: 'none',
+          border: 'none',
+          padding: 0,
+          color: 'rgba(255,255,255,0.3)',
+          cursor: 'pointer',
+          transition: 'color 0.25s ease',
+        }}
+        onMouseEnter={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.85)'; }}
+        onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.3)'; }}
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M9 5l7 7-7 7" />
+        </svg>
+      </button>
 
       <div
         style={{
