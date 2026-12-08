@@ -26,7 +26,7 @@ const PHRASE_GAP_S = 3.2; // between one group of words and the next
 const PHRASE_REST_S = 12; // after the whole sentence, before it starts again
 const PHRASE_GATHER_S = 2.5; // scattered flakes drifting into the words
 const PHRASE_SIZE = 16;
-const PHRASE_VY = 42; // px/s
+const PHRASE_VY = 24; // px/s, on average: it drifts, slowing and quickening
 
 function inConvex(x, y, pts) {
   // Inside a convex polygon given clockwise on screen.
@@ -229,12 +229,19 @@ export function mount(el, text) {
       ph.t += dt;
       const g = Math.min(1, ph.t / PHRASE_GATHER_S);
       const gather = g * g * (3 - 2 * g);
-      ph.y += PHRASE_VY * dt;
-      ph.x += (Math.cos(ph.t * 0.5 + ph.phase) * 9 + breeze * 0.6) * dt;
+      // Floaty: drifts side to side in long slow swings, sinking faster
+      // at the bottom of each swing and almost hanging at the ends, and
+      // rocks gently like a feather.
+      const swing = ph.t * 0.35 + ph.phase;
+      ph.y += PHRASE_VY * (1 + 0.7 * Math.cos(swing * 2)) * dt;
+      ph.x += (Math.cos(swing) * 30 + breeze * 0.6) * dt;
+      ph.rock = Math.sin(swing) * 0.08;
       let landed = false;
-      const pos = ph.letters.map((l) => {
+      const pos = ph.letters.map((l, j) => {
+        // Each letter bobs a little on its own, and the line tilts with the rock.
+        const bob = Math.sin(ph.t * 1.1 + j * 0.7) * 2.5;
         const x = ph.x + l.dx + l.sx * (1 - gather);
-        const y = ph.y + l.sy * (1 - gather);
+        const y = ph.y + l.sy * (1 - gather) + l.dx * ph.rock + bob;
         const col = Math.max(0, Math.min(drift.length - 1, Math.round(x / DRIFT_COL_PX)));
         if (onHouseAt(x, y) || y >= GROUND - drift[col]) landed = true;
         return [x, y];
@@ -254,7 +261,7 @@ export function mount(el, text) {
       ph.letters.forEach((l, j) => {
         ctx.save();
         ctx.translate(pos[j][0], pos[j][1]);
-        ctx.rotate(l.rot * (1 - gather)); // tumbling until it joins the word
+        ctx.rotate(l.rot * (1 - gather) + ph.rock); // tumbling until it joins the word
         ctx.fillText(l.ch, 0, 0);
         ctx.restore();
       });
