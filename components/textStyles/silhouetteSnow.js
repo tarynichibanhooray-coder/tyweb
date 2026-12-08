@@ -1,21 +1,50 @@
-// The singing woman from silhouette-flow, in the snow. The letters of the
-// sentence come down as snowflakes: slow, each swaying and tumbling on its
-// own, nearer ones bigger and quicker. Flakes that land on her head and
-// shoulders settle there, and on the ground they pile into drifts that
-// build up unevenly. Settled snow slowly melts away so it never buries
-// her. Her breath blows the flakes it passes through off to the side.
+// A little house out in the snow. The letters of the sentence come down
+// as snowflakes: slow, each swaying and tumbling on its own, nearer ones
+// bigger and quicker. Flakes that land on the roof and chimney settle
+// there, so the house shows as the small dark shape under the snow, and
+// on the ground they pile into drifts that build up unevenly against its
+// walls. Settled snow slowly melts away so it never buries the house.
+// Every so often the sentence comes down readably, one to three words at
+// a time: scattered flakes drift together into the words as they fall,
+// float down as one, and settle on the snow where they can be read.
 import { createNoise2D } from 'simplex-noise';
-import { trackPointer } from './util/pointer';
-import { voicePose, figure, polygon, HEIGHT, FIG_PX, FIG_TOP_PX, ORIGIN_X } from './silhouetteFlow';
+import { HEIGHT } from './silhouetteFlow';
 
 const FLAKES_PER_PX = 0.14; // flakes in the air per px of width
 const GROUND = HEIGHT - 4;
 const DRIFT_COL_PX = 6; // width of one column of the ground drift
 const DRIFT_MAX_PX = 60;
 const MELT_PX_PER_S = 0.9; // drifts sink this fast
-const SETTLED_LIFE_S = 14; // a flake resting on her, before it melts
+const SETTLED_LIFE_S = 14; // a flake resting on the house, before it melts
 const MAX_SETTLED = 600;
-const BREATH_PUSH = 260; // px/s² sideways while inside her breath
+// The house, as a fraction of its body width: walls, a pitched roof with
+// eaves, and a chimney. y is up from the ground (negative is higher).
+const HOUSE_W_PX = [70, 130]; // body width: small, whatever the screen
+const HOUSE_X = 0.58; // centre, as a fraction of the width
+const PHRASE_FIRST_S = 3;
+const PHRASE_GAP_S = 3.2; // between one group of words and the next
+const PHRASE_REST_S = 12; // after the whole sentence, before it starts again
+const PHRASE_GATHER_S = 2.5; // scattered flakes drifting into the words
+const PHRASE_SIZE = 16;
+const PHRASE_VY = 42; // px/s
+
+function inConvex(x, y, pts) {
+  // Inside a convex polygon given clockwise on screen.
+  for (let i = 0; i < pts.length; i++) {
+    const [ax, ay] = pts[i];
+    const [bx, by] = pts[(i + 1) % pts.length];
+    if ((bx - ax) * (y - ay) - (by - ay) * (x - ax) < 0) return false;
+  }
+  return true;
+}
+// Pieces in body-width units, origin at the bottom centre of the walls.
+const WALLS = [[-0.5, 0], [-0.5, -0.62], [0.5, -0.62], [0.5, 0]];
+const ROOF = [[-0.64, -0.58], [0, -1.08], [0.64, -0.58]];
+const CHIMNEY = [[0.22, -0.8], [0.22, -1.1], [0.36, -1.1], [0.36, -0.7]];
+function inHouse(u, v) {
+  if (u < -0.7 || u > 0.7 || v < -1.15 || v > 0.02) return false;
+  return inConvex(u, v, WALLS) || inConvex(u, v, ROOF) || inConvex(u, v, CHIMNEY);
+}
 
 export function mount(el, text) {
   el.textContent = '';
@@ -52,7 +81,51 @@ export function mount(el, text) {
   window.addEventListener('resize', resize);
 
   const flakes = [];
-  const settled = []; // flakes resting on her or on the drift
+  const settled = []; // flakes resting on the house or on the drift
+  const phrases = []; // groups of words falling together
+  const phraseQueue = []; // { line, at }
+  let nextRound = PHRASE_FIRST_S;
+
+  // The sentence in reading order as groups of one to three words, each
+  // due a little after the one before. Returns when the last one is due.
+  function queuePhrases(now) {
+    const words = ((text || '...').trim() || '...').split(/\s+/);
+    const perLine = Math.max(6, Math.floor((w * 0.85) / (PHRASE_SIZE * 0.62)));
+    let i = 0;
+    let at = now;
+    while (i < words.length) {
+      const n = 1 + Math.floor(Math.random() * 3);
+      let line = words[i];
+      let used = 1;
+      while (used < n && i + used < words.length && line.length + 1 + words[i + used].length <= perLine) {
+        line += ` ${words[i + used]}`;
+        used += 1;
+      }
+      phraseQueue.push({ line, at });
+      i += used;
+      at += PHRASE_GAP_S;
+    }
+    return at;
+  }
+
+  function startPhrase(line) {
+    const charW = PHRASE_SIZE * 0.62;
+    const half = (line.length * charW) / 2;
+    const x = Math.max(half + 8, Math.min(w - half - 8, w / 2 + (Math.random() - 0.5) * w * 0.5));
+    const letters = [];
+    [...line].forEach((ch, i) => {
+      if (ch === ' ') return;
+      letters.push({
+        ch,
+        dx: -half + charW * (i + 0.5),
+        // Where this flake starts, scattered around its place in the word.
+        sx: (Math.random() - 0.5) * 160,
+        sy: (Math.random() - 0.5) * 120,
+        rot: Math.random() * Math.PI * 2,
+      });
+    });
+    phrases.push({ letters, x, y: -40, t: 0, phase: Math.random() * Math.PI * 2 });
+  }
 
   function newFlake(scatter) {
     const z = 0.3 + Math.random() * 0.7; // depth: far .. near
@@ -75,14 +148,11 @@ export function mount(el, text) {
     };
   }
 
-  function settle(f, x, y, onHer) {
-    settled.push({ ch: f.ch, x, y, size: f.size, rot: f.rot, z: f.z, age: 0, onHer });
+  function settle(f, x, y, onHouse) {
+    settled.push({ ch: f.ch, x, y, size: f.size, rot: f.rot, z: f.z, age: 0, onHouse });
     if (settled.length > MAX_SETTLED) settled.shift();
   }
 
-  const pointer = trackPointer(el);
-  const hit = { inside: false, hair: 0 };
-  let voice = 0;
   let lastTick = null;
   const start = performance.now();
   let raf = requestAnimationFrame(tick);
@@ -91,15 +161,10 @@ export function mount(el, text) {
     const tRaw = Math.max(0, (now - start) / 1000);
     const dt = lastTick === null ? 0 : Math.min(0.05, (now - lastTick) / 1000);
     lastTick = now;
-    pointer.sample();
 
-    voice *= Math.exp(-dt * 0.8);
-    const pose = voicePose(tRaw, noise, voice, (w * (1 - ORIGIN_X)) / FIG_PX);
-    const tap = pointer.takeTap();
-    if (tap && polygon((tap.x - w * ORIGIN_X) / FIG_PX, (tap.y - FIG_TOP_PX) / FIG_PX, pose.xs, pose.ys) < 0.02) {
-      voice = 1;
-    }
-    const toFig = (x, y) => [(x - w * ORIGIN_X) / FIG_PX, (y - FIG_TOP_PX) / FIG_PX];
+    const houseW = Math.max(HOUSE_W_PX[0], Math.min(HOUSE_W_PX[1], w * 0.22));
+    const houseX = w * HOUSE_X;
+    const onHouseAt = (x, y) => inHouse((x - houseX) / houseW, (y - GROUND) / houseW);
 
     // A light breeze that wanders.
     const breeze = 14 * noise(tRaw * 0.05, 3);
@@ -107,6 +172,9 @@ export function mount(el, text) {
     const firstFill = flakes.length === 0;
     while (flakes.length < target) flakes.push(newFlake(firstFill));
     if (flakes.length > target) flakes.length = target;
+
+    if (tRaw >= nextRound) nextRound = queuePhrases(tRaw) + PHRASE_REST_S;
+    while (phraseQueue.length && phraseQueue[0].at <= tRaw) startPhrase(phraseQueue.shift().line);
 
     ctx.clearRect(0, 0, w, HEIGHT);
     ctx.fillStyle = ink;
@@ -124,15 +192,12 @@ export function mount(el, text) {
       const swayV = Math.cos(f.t * f.swayHz * Math.PI * 2 + f.phase) * f.sway * f.swayHz * Math.PI * 2;
       const x = f.x + (swayV + breeze * f.z + f.vx) * dt;
       const y = f.y + f.vy * dt;
-      const [fx, fy] = toFig(x, y);
-      const d = figure(fx, fy, pose, hit);
-      if (hit.inside) {
-        // Landed on her: it rests where it touched.
+      if (onHouseAt(x, y)) {
+        // Landed on the house: it rests where it touched.
         settle(f, f.x, f.y, true);
         flakes[i] = newFlake(false);
         continue;
       }
-      if (d < 0) f.vx += BREATH_PUSH * dt; // caught in her breath
       const col = Math.max(0, Math.min(drift.length - 1, Math.round(x / DRIFT_COL_PX)));
       const top = GROUND - drift[col];
       if (y >= top) {
@@ -147,7 +212,6 @@ export function mount(el, text) {
       }
       f.x = x;
       f.y = y;
-      if (d < 0) continue; // inside her breath: blown, and not drawn over it
       ctx.globalAlpha = 0.3 + 0.7 * f.z;
       ctx.save();
       ctx.translate(f.x, f.y);
@@ -157,13 +221,52 @@ export function mount(el, text) {
       ctx.restore();
     }
 
-    // Settled snow: on her it melts away after a while; on the ground it
+    // Readable groups: drifting together, then floating down as one word
+    // line, swaying gently, until any letter touches down; then the whole
+    // group settles flat where it is, readable on the snow.
+    for (let i = phrases.length - 1; i >= 0; i--) {
+      const ph = phrases[i];
+      ph.t += dt;
+      const g = Math.min(1, ph.t / PHRASE_GATHER_S);
+      const gather = g * g * (3 - 2 * g);
+      ph.y += PHRASE_VY * dt;
+      ph.x += (Math.cos(ph.t * 0.5 + ph.phase) * 9 + breeze * 0.6) * dt;
+      let landed = false;
+      const pos = ph.letters.map((l) => {
+        const x = ph.x + l.dx + l.sx * (1 - gather);
+        const y = ph.y + l.sy * (1 - gather);
+        const col = Math.max(0, Math.min(drift.length - 1, Math.round(x / DRIFT_COL_PX)));
+        if (onHouseAt(x, y) || y >= GROUND - drift[col]) landed = true;
+        return [x, y];
+      });
+      if (landed) {
+        ph.letters.forEach((l, j) => {
+          const [x, y] = pos[j];
+          const col = Math.max(0, Math.min(drift.length - 1, Math.round(x / DRIFT_COL_PX)));
+          const onHouse = onHouseAt(x, y);
+          settled.push({ ch: l.ch, x, y: onHouse ? y : GROUND - drift[col] - PHRASE_SIZE * 0.3, size: PHRASE_SIZE, rot: 0, z: 1, age: 0, onHouse });
+        });
+        phrases.splice(i, 1);
+        continue;
+      }
+      ctx.globalAlpha = 0.55 + 0.45 * gather;
+      ctx.font = `500 ${PHRASE_SIZE}px ui-monospace, Menlo, monospace`;
+      ph.letters.forEach((l, j) => {
+        ctx.save();
+        ctx.translate(pos[j][0], pos[j][1]);
+        ctx.rotate(l.rot * (1 - gather)); // tumbling until it joins the word
+        ctx.fillText(l.ch, 0, 0);
+        ctx.restore();
+      });
+    }
+
+    // Settled snow: on the house it melts away after a while; on the ground it
     // sinks with the drift and goes when the drift has melted under it.
     for (let i = settled.length - 1; i >= 0; i--) {
       const s = settled[i];
       s.age += dt;
       let alpha;
-      if (s.onHer) {
+      if (s.onHouse) {
         const k = s.age / SETTLED_LIFE_S;
         if (k >= 1) { settled.splice(i, 1); continue; }
         alpha = 1 - k * k;
@@ -188,7 +291,6 @@ export function mount(el, text) {
 
   return () => {
     cancelAnimationFrame(raf);
-    pointer.dispose();
     window.removeEventListener('resize', resize);
     el.textContent = '';
   };

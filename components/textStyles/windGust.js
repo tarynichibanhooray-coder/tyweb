@@ -4,6 +4,9 @@
 // tumbles and stretches into streaks, and words get pulled apart into
 // loose letters. Between gusts the wind keeps blowing, swirling up and down
 // with turbulence, and nearer letters (bigger) move faster than far ones.
+// Every so often the sentence becomes readable, one to three words at a
+// time: loose letters blow together into the words, ride the wind as one
+// for a while, then a gust scatters them again.
 import { createNoise2D } from 'simplex-noise';
 
 const HEIGHT = 520;
@@ -16,6 +19,13 @@ const GUST_STRENGTH = [350, 900]; // extra wind speed at the front, px/s
 const GUST_WIDTH_PX = [180, 460];
 const TURBULENCE = 0.35; // vertical swirl as a fraction of horizontal speed
 const STREAK_FROM = 450; // px/s above which letters leave a motion streak
+
+const PHRASE_FIRST_S = 3;
+const PHRASE_GAP_S = 4; // between one group of words and the next
+const PHRASE_REST_S = 10; // after the whole sentence, before it starts again
+const PHRASE_GATHER_S = 1.6; // letters blowing together into the words
+const PHRASE_HOLD_S = 3.2; // readable, before it is torn apart
+const PHRASE_Z = 0.95;
 
 const rand = ([a, b]) => a + Math.random() * (b - a);
 
@@ -78,6 +88,63 @@ export function mount(el, text) {
     return [...word].length;
   }
 
+  // Readable groups of words. Their letters are ordinary letters with a
+  // `phrase` link: while linked, they are pulled into place in the line
+  // and ride with it; when the phrase lets go they blow away like the rest.
+  const phrases = [];
+  const phraseQueue = [];
+  let nextRound = PHRASE_FIRST_S;
+
+  function queuePhrases(now) {
+    const perLine = Math.max(6, Math.floor((w * 0.8) / ((10 + 18 * PHRASE_Z) * 0.55)));
+    let i = 0;
+    let at = now;
+    while (i < words.length) {
+      const n = 1 + Math.floor(Math.random() * 3);
+      let line = words[i];
+      let used = 1;
+      while (used < n && i + used < words.length && line.length + 1 + words[i + used].length <= perLine) {
+        line += ` ${words[i + used]}`;
+        used += 1;
+      }
+      phraseQueue.push({ line, at });
+      i += used;
+      at += PHRASE_GAP_S;
+    }
+    return at;
+  }
+
+  function startPhrase(line) {
+    const size = 10 + 18 * PHRASE_Z;
+    ctx.font = font(size);
+    const total = ctx.measureText(line).width;
+    const ph = {
+      x: w * (0.12 + Math.random() * 0.12) + total / 2, // centre of the line
+      y: HEIGHT * (0.25 + Math.random() * 0.5),
+      t: 0,
+      seed: Math.random() * 100,
+    };
+    let x = -total / 2;
+    [...line].forEach((ch) => {
+      const adv = ctx.measureText(ch).width;
+      if (ch !== ' ') {
+        letters.push({
+          ch, size, z: PHRASE_Z,
+          // Blown in from scattered places up-wind of the line.
+          x: ph.x + x - 120 - Math.random() * 200,
+          y: ph.y + (Math.random() - 0.5) * 220,
+          vx: 300, vy: 0, rot: (Math.random() - 0.5) * 3, spin: 0,
+          seed: Math.random() * 100,
+          grip: 1.2 + Math.random() * 1.6,
+          phrase: ph,
+          dx: x + adv / 2,
+        });
+      }
+      x += adv;
+    });
+    phrases.push(ph);
+  }
+
   const start = performance.now();
   let lastTick = null;
   let raf = requestAnimationFrame(tick);
@@ -111,6 +178,22 @@ export function mount(el, text) {
       spawnWord(false);
     }
 
+    if (t >= nextRound) nextRound = queuePhrases(t) + PHRASE_REST_S;
+    while (phraseQueue.length && phraseQueue[0].at <= t) startPhrase(phraseQueue.shift().line);
+    // A phrase drifts gently with the wind while it holds together, then
+    // lets go and a gust is sent through to tear it apart.
+    for (let i = phrases.length - 1; i >= 0; i--) {
+      const ph = phrases[i];
+      ph.t += dt;
+      ph.x += base * 0.35 * dt;
+      ph.y += noise(ph.seed, t * 0.4) * 18 * dt;
+      if (ph.t > PHRASE_GATHER_S + PHRASE_HOLD_S) {
+        ph.done = true;
+        phrases.splice(i, 1);
+        gusts.push({ front: ph.x - w * 0.5, speed: rand(GUST_FRONT_PX_S), strength: rand(GUST_STRENGTH), width: rand(GUST_WIDTH_PX), lift: (Math.random() - 0.5) * 0.6 });
+      }
+    }
+
     ctx.clearRect(0, 0, w, HEIGHT);
     ctx.fillStyle = ink;
     ctx.textAlign = 'center';
@@ -118,6 +201,29 @@ export function mount(el, text) {
 
     for (let i = letters.length - 1; i >= 0; i--) {
       const l = letters[i];
+      if (l.phrase && l.phrase.done) l.phrase = null; // let go: back to the wind
+      if (l.phrase) {
+        // Pulled into its place in the line, more firmly as it gathers.
+        const ph = l.phrase;
+        const pull = 1 - Math.exp(-dt * (1.5 + 6 * Math.min(1, ph.t / PHRASE_GATHER_S)));
+        const tx = ph.x + l.dx;
+        const ty = ph.y;
+        const nx = l.x + (tx - l.x) * pull;
+        const ny = l.y + (ty - l.y) * pull;
+        l.vx = (nx - l.x) / Math.max(dt, 1e-3);
+        l.vy = (ny - l.y) / Math.max(dt, 1e-3);
+        l.x = nx;
+        l.y = ny;
+        l.rot *= 1 - pull; // turning upright as it settles into the word
+        ctx.font = font(l.size);
+        ctx.globalAlpha = 0.3 + 0.7 * l.z;
+        ctx.save();
+        ctx.translate(l.x, l.y);
+        ctx.rotate(l.rot);
+        ctx.fillText(l.ch, 0, 0);
+        ctx.restore();
+        continue;
+      }
       // The wind where this letter is: steady flow plus any gust passing,
       // with a long tail behind each front as the gust dies down.
       let gust = 0;
