@@ -11,10 +11,11 @@ import { trackPointer } from './util/pointer';
 
 const HEIGHT = 640;
 const FACE_H = 0.88; // face height, as a fraction of the canvas height
-const SPOT_R = 0.55; // spotlight radius, in face half-widths
+const SPOT_R = 0.85; // spotlight radius, in face half-widths (soft edge reaches further)
 const LIGHT_TURN_S = 46; // seconds for the raking light to go once around
 const REVEAL_S = 6; // the light comes up slowly at first
-const CONTRAST = 1.7; // > 1 keeps only the surfaces turned to the light
+const CONTRAST = 1.25; // > 1 favours the surfaces turned to the light
+const WRAP = 0.3; // light wrapping round the curves, so it spreads softly
 
 const g = (x, s) => Math.exp(-(x / s) * (x / s));
 
@@ -154,9 +155,9 @@ export function mount(el, text) {
       const dx = c.u - spotX;
       const dy = (c.v - spotY) * aspect;
       const d = Math.hypot(dx, dy) / spotR;
-      if (d >= 1) continue;
-      const pool = 1 - d * d * (3 - 2 * d);
-      const lit = c.nx * lx + c.ny * ly + c.nz * lz;
+      if (d >= 1.6) continue;
+      const pool = Math.exp(-d * d * 1.8); // soft, spreading falloff
+      const lit = (c.nx * lx + c.ny * ly + c.nz * lz + WRAP) / (1 + WRAP);
       if (lit <= 0) continue;
       const b = Math.min(1, lit ** CONTRAST * 1.25) * pool * reveal;
       if (b < 0.05) continue;
