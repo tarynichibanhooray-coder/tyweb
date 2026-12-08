@@ -7,7 +7,7 @@
 import { createNoise2D } from 'simplex-noise';
 import { HEIGHT } from './silhouetteFlow';
 
-const DROPS_PER_PX = 0.32; // drops alive per px of width
+const DROPS_PER_PX = 0.4; // drops alive per px of width
 const TRAIL = 4; // letters per streak
 const GRAVITY = 900; // px/s², for splash spray
 const GROUND_TOP = HEIGHT - 70; // puddles: far edge
@@ -53,7 +53,7 @@ const CROWN = [
   [0.37, -0.64, 0.1],
   [0.02, -0.66, 0.15],
 ];
-const LEAF_EDGE = 0.022; // how ragged the crown's edge is
+const LEAF_EDGE = 0.012; // how ragged the crown's edge is (small: a clear outline)
 const SWAY = 0.6; // how far the crown leans with the wind
 
 function smin(a, b, k) {
@@ -75,7 +75,7 @@ function tree(x, y, lean, noise) {
   for (const [ax, ay, cx, cy, ra, rb] of TRUNK) d = Math.min(d, taper(bx, y, ax, ay, cx, cy, ra, rb));
   let crown = 1;
   for (const [cx, cy, r] of CROWN) crown = smin(crown, Math.hypot(bx - cx, y - cy) - r, 0.06);
-  if (crown < LEAF_EDGE * 2) crown += noise(bx * 18, y * 18) * LEAF_EDGE + noise(bx * 45, y * 45) * LEAF_EDGE * 0.5;
+  if (crown < LEAF_EDGE * 2) crown += noise(bx * 14, y * 14) * LEAF_EDGE;
   return Math.min(d, crown);
 }
 
@@ -86,7 +86,6 @@ export function mount(el, text) {
   el.style.minHeight = `${HEIGHT}px`;
 
   const canvas = document.createElement('canvas');
-  canvas.style.width = '100%';
   canvas.style.height = `${HEIGHT}px`;
   canvas.style.display = 'block';
   el.appendChild(canvas);
@@ -100,8 +99,12 @@ export function mount(el, text) {
 
   let w = 1;
   function resize() {
+    // Full bleed: the rain reaches both edges of the screen, past the
+    // page's side padding.
     const rect = el.getBoundingClientRect();
-    w = Math.max(1, rect.width);
+    w = Math.max(1, document.documentElement.clientWidth || rect.width);
+    canvas.style.width = `${w}px`;
+    canvas.style.marginLeft = `${-rect.left}px`;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = w * dpr;
     canvas.height = HEIGHT * dpr;
@@ -193,7 +196,7 @@ export function mount(el, text) {
     // Gusts: the slant drifts slowly, with a little flutter.
     const wind = WIND_MAX * (noise(tRaw * 0.08, 7) * 0.8 + noise(tRaw * 0.6, 9) * 0.2);
     // The tree: standing in the puddles, as tall as fits.
-    const treeH = Math.min(HEIGHT * 0.82, w * 0.95);
+    const treeH = Math.min(HEIGHT * 0.6, w * 0.7);
     const baseX = w * 0.5;
     const baseY = GROUND_TOP + (GROUND_BOTTOM - GROUND_TOP) * 0.6;
     const lean = wind * SWAY;
