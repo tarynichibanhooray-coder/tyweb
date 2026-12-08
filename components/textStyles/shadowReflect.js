@@ -13,7 +13,7 @@ import { trackPointer } from './util/pointer';
 
 const HEIGHT = 560;
 const HORIZON = 0.48; // fraction of the height
-const MOON_S = 140; // seconds for the moon to cross the sky
+const MOON_S = 100; // seconds for the moon to cross the sky
 const MOON_R = 0.075; // fraction of min(width, height)
 const BOAT_PX_S = 22; // drift speed
 const BOAT_ROW = 0.3; // how far down the water the boat sits, 0..1
@@ -189,7 +189,7 @@ export function mount(el, text) {
         let b = sky(xs, ys) * 0.7;
         // The moon's path: light caught by wave facets, in flickering dashes,
         // widening as it comes toward you.
-        const gx = (xs - mx) / (R * (0.9 + depth * 3.5));
+        const gx = (xs - mx) / (R * (1.8 + depth * 7)); // wide, spreading toward you
         const facets = smooth((noise(x * 0.03, y * 0.22 - t * 1.1) + 0.15) / 0.45);
         b = Math.max(b, Math.exp(-gx * gx) * facets * gladeLight * (1 - 0.35 * depth));
         // The boat on the water: its hull and rower block the light...
