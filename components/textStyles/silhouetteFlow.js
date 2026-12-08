@@ -50,7 +50,7 @@ const NECK_PIVOT = [-0.1, 1.32]; // (profile units) the neck sways from its base
 const CHIN_LIFT = -0.08; // radians; her head rests slightly raised
 const MOUTH = [0.45, 0.72]; // (profile units) between the lips
 const PUFF_HZ = 6; // wisps of breath leaving the mouth per second
-const PUFF_LIFE_S = 2.4;
+const PUFF_LIFE_S = 4; // long enough to cross the whole screen
 const WISP_SEGMENTS = 6; // trail pieces per wisp
 const WISP_STEP_S = 0.12; // how far back in its path each piece reaches
 const DISTURB_PX = 90; // how far the pointer's disturbance reaches
@@ -126,7 +126,7 @@ function placePoint(u, v, jaw, open, tilt, bend) {
 
 // The pose at time t: her outline (a smooth closed polygon) and the wisps
 // of air currently in flight. `voice` (0..1, from taps) makes her louder.
-function voicePose(t, noise, voice) {
+function voicePose(t, noise, voice, rightEdge) {
   const open = openAt(t, noise, voice);
   // Chin rests raised, lifting further when louder; the neck leans and
   // sways slowly forward and back.
@@ -151,11 +151,14 @@ function voicePose(t, noise, voice) {
   const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 
   // Breath: thin wisps of air. Each leaves the mouth as strong as the voice
-  // was at that moment and follows its own drifting, curling path (slowing
-  // as it goes, rising a little); it's drawn as a short tapering trail of
-  // where it has just been, so it reads as flowing air rather than blobs.
+  // was at that moment and follows its own drifting, curling path all the
+  // way across to the right edge of the screen (slowing a little as it
+  // goes, rising a little); it's drawn as a short tapering trail of where
+  // it has just been, so it reads as flowing air rather than blobs.
   const [mx, my] = placePoint(MOUTH[0], MOUTH[1], 0.5, open, tilt, bend);
   const segs = []; // [ax, ay, bx, by, r]
+  const reach = Math.max(0.34, rightEdge - mx + 0.08); // just past the edge
+  const EASE_END = 1 - Math.exp(-PUFF_LIFE_S * 0.6);
   const newest = Math.floor(t * PUFF_HZ);
   for (let i = newest; i > newest - Math.ceil(PUFF_LIFE_S * PUFF_HZ) - 1; i--) {
     const born = i / PUFF_HZ;
@@ -166,7 +169,7 @@ function voicePose(t, noise, voice) {
     const dir = -0.06 + noise(i * 0.7, 1) * 0.45; // a wide fan
     const at = (a) => {
       const k = a / PUFF_LIFE_S;
-      const dist = 0.34 * (1 - Math.exp(-a * 1.4));
+      const dist = reach * (1 - Math.exp(-a * 0.6)) / EASE_END;
       const curl = (noise(i * 0.7, a * 0.7) * 0.08 + Math.sin(a * 3 + i) * 0.02) * k;
       return [
         mx + Math.cos(dir) * dist - Math.sin(dir) * curl,
@@ -174,7 +177,8 @@ function voicePose(t, noise, voice) {
       ];
     };
     const k = age / PUFF_LIFE_S;
-    const strength = (0.5 + 0.5 * loud) * Math.sqrt(Math.sin(Math.PI * Math.min(1, k * 1.05)));
+    // Swells in at the mouth, holds as it travels, thins out only at the end.
+    const strength = (0.5 + 0.5 * loud) * Math.min(1, k * 6) * Math.min(1, (1 - k) * 8);
     let prev = at(age);
     for (let j = 1; j <= WISP_SEGMENTS; j++) {
       const next = at(Math.max(0, age - j * WISP_STEP_S));
@@ -313,7 +317,7 @@ export function mount(el, text) {
     ctx.textBaseline = 'middle';
 
     voice *= Math.exp(-dt * 0.8);
-    const pose = voicePose(tRaw, noise, voice);
+    const pose = voicePose(tRaw, noise, voice, (w * (1 - ORIGIN_X)) / FIG_PX);
     const tap = pointer.takeTap();
     if (tap && polygon((tap.x - w * ORIGIN_X) / FIG_PX, (tap.y - FIG_TOP_PX) / FIG_PX, pose.xs, pose.ys) < 0.02) {
       voice = 1;
