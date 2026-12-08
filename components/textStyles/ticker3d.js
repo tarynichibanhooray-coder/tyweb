@@ -19,11 +19,18 @@ class SpiralCurve extends THREE.Curve {
     this.endRadius = endRadius;
     this.height = height;
   }
+  // Loosened so it flows rather than coils like a spring: the radius
+  // breathes in and out, the winding speeds up and slows down, and the
+  // spiral's axis drifts side to side as it goes.
   getPoint(t, target = new THREE.Vector3()) {
-    const angle = t * Math.PI * 2 * this.turns;
-    const radius = this.startRadius + (this.endRadius - this.startRadius) * t;
+    const TAU = Math.PI * 2;
+    const angle = t * TAU * this.turns + 1.1 * Math.sin(t * TAU * 3.3);
+    const base = this.startRadius + (this.endRadius - this.startRadius) * t;
+    const radius = base * (1 + 0.32 * Math.sin(t * TAU * 2.3) + 0.18 * Math.sin(t * TAU * 5.1 + 1));
     const y = this.height * t - this.height / 2;
-    return target.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+    const ax = 1.0 * Math.sin(t * TAU * 1.7);
+    const az = 0.8 * Math.cos(t * TAU * 1.3);
+    return target.set(ax + Math.cos(angle) * radius, y, az + Math.sin(angle) * radius);
   }
 }
 
