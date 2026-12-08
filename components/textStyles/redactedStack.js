@@ -12,7 +12,6 @@ const INK = '#0a0a0a';
 const REVEAL_START_MS = 800; // first bar lifts
 const REVEAL_END_MS = 14_400; // last bar starts lifting (fully clear by 15s)
 const FADE_MS = 500; // one bar's removal
-const SEAM = 'inset -1px 0 0 rgba(255,255,255,0.22)';
 // Three seconds after the last bar is gone, a marker draws them back on,
 // line by line, left to right, like someone redacting by hand.
 const REDRAW_START_MS = REVEAL_END_MS + FADE_MS + 3000;
@@ -62,32 +61,32 @@ export function mount(el, text) {
     span.textContent = isSpace ? ' ' : str;
     span.style.display = 'inline-block';
     span.style.position = 'relative';
-    // The bar is a strip of black tape over the token, with thin light
-    // seams between bars as in the reference.
+    // The bar: a flat black block over the token.
     const cover = document.createElement('span');
     cover.style.position = 'absolute';
-    cover.style.inset = '0';
+    // Overlaps its neighbours slightly so no hairline shows between bars.
+    cover.style.top = '0';
+    cover.style.bottom = '0';
+    cover.style.left = '-0.5px';
+    cover.style.right = '-0.5px';
     cover.style.background = INK;
-    cover.style.boxShadow = SEAM;
     cover.style.pointerEvents = 'none';
     span.appendChild(cover);
-    // Marker stroke for the redraw: grows from the left, slightly uneven
-    // edges and tilt so it reads as hand-drawn rather than a box.
+    // Marker stroke for the redraw: grows from the left, flat and level
+    // like the bars.
     const marker = document.createElement('span');
     marker.style.position = 'absolute';
     marker.style.left = '-1px';
     marker.style.right = '-1px';
-    marker.style.top = `${(-0.02 + Math.random() * 0.06).toFixed(3)}em`;
-    marker.style.bottom = `${(-0.02 + Math.random() * 0.06).toFixed(3)}em`;
+    marker.style.top = '0';
+    marker.style.bottom = '0';
     marker.style.background = INK;
-    marker.style.opacity = '0.96';
-    marker.style.borderRadius = '1px';
     marker.style.transformOrigin = 'left center';
-    marker.style.transform = `scaleX(0) rotate(${((Math.random() - 0.5) * 1.2).toFixed(2)}deg)`;
+    marker.style.transform = 'scaleX(0)';
     marker.style.pointerEvents = 'none';
     span.appendChild(marker);
     measureLine.appendChild(span);
-    return { span, cover, marker, isSpace, tilt: (Math.random() - 0.5) * 1.2 };
+    return { span, cover, marker, isSpace };
   });
   tokens.forEach((t) => { t.w = t.span.offsetWidth; });
   const lineH = measureLine.offsetHeight || 20;
@@ -217,7 +216,7 @@ export function mount(el, text) {
     shown.forEach((t) => {
       if (t.peelAnim) { t.peelAnim.cancel(); t.peelAnim = null; }
       t.drawn = 0;
-      t.marker.style.transform = `scaleX(0) rotate(${t.tilt.toFixed(2)}deg)`;
+      t.marker.style.transform = 'scaleX(0)';
     });
     scheduleReveal();
     cycleStart = now;
@@ -245,7 +244,7 @@ export function mount(el, text) {
         const d = Math.max(0, Math.min(1, (pos - t.drawFrom) / Math.max(1, t.drawTo - t.drawFrom)));
         if (d !== t.drawn) {
           t.drawn = d;
-          t.marker.style.transform = `scaleX(${d.toFixed(3)}) rotate(${t.tilt.toFixed(2)}deg)`;
+          t.marker.style.transform = `scaleX(${d.toFixed(3)})`;
         }
       });
     }
