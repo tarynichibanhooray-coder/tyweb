@@ -16,6 +16,11 @@ const RIPPLE_S = 0.9;
 const RIPPLE_LETTERS = 9;
 const SPRAY_S = 0.45;
 const WIND_MAX = 0.22; // sideways speed as a fraction of fall speed
+// The rain eases off to a slow drizzle and picks back up to a downpour,
+// over tens of seconds: fall speed and the number of drops both follow.
+const PACE_MIN = 0.4;
+const PACE_MAX = 1.2;
+const PACE_HZ = 0.035;
 // Every so often the sentence falls as one readable sheet of drops: a
 // line (or a few) of letters side by side, falling together a little
 // slower than the rest of the rain, then splashing down as usual.
@@ -193,11 +198,13 @@ export function mount(el, text) {
     const baseY = GROUND_TOP + (GROUND_BOTTOM - GROUND_TOP) * 0.6;
     const lean = wind * SWAY;
     const inTree = (x, y) => tree((x - baseX) / treeH, (y - baseY) / treeH, lean, noise) < 0;
-    const target = Math.round(w * DROPS_PER_PX);
+    // How hard it's raining right now, 0 (drizzle) .. 1 (downpour).
+    const heavy = Math.max(0, Math.min(1, 0.5 + 0.75 * noise(tRaw * PACE_HZ, 21)));
+    const pace = PACE_MIN + (PACE_MAX - PACE_MIN) * heavy;
+    const target = Math.round(w * DROPS_PER_PX * (0.35 + 0.65 * heavy));
     // The first fill is spread over the whole height so it starts mid-storm.
     const firstFill = drops.length === 0;
     while (drops.length < target) drops.push(newDrop(firstFill));
-    if (drops.length > target) drops.length = target;
 
     if (tRaw >= nextSheet) {
       dropSheet();
@@ -212,7 +219,7 @@ export function mount(el, text) {
 
     // Moves one drop and draws it; returns true once it has landed.
     function fall(d) {
-      const step = d.vy * dt;
+      const step = d.vy * pace * dt;
       d.y += step;
       d.x += step * wind;
       // Struck the tree or reached the ground.
@@ -240,8 +247,12 @@ export function mount(el, text) {
       }
       return false;
     }
-    for (let i = 0; i < drops.length; i++) {
-      if (fall(drops[i])) drops[i] = newDrop(false);
+    for (let i = drops.length - 1; i >= 0; i--) {
+      if (!fall(drops[i])) continue;
+      // As the rain eases, landed drops aren't replaced, so it thins out
+      // naturally rather than drops vanishing mid-air.
+      if (drops.length > target) drops.splice(i, 1);
+      else drops[i] = newDrop(false);
     }
     for (let i = sheet.length - 1; i >= 0; i--) {
       if (fall(sheet[i])) sheet.splice(i, 1);
