@@ -1,7 +1,7 @@
 // Direct reference: Yuliia Savytska's "Square Typography Canvas" (brik.space)
 // — a square-ish stack of serif text where every word, space and punctuation
 // mark is covered by its own black bar. Here the bars lift one at a time in
-// random order, peeled off like tape, until the whole sentence is unveiled
+// random order, wiped back like the marker in reverse, until the whole sentence is unveiled
 // within 15 seconds.
 // Touch/cursor makes the stack wobble line by line, each line on its own
 // spring with its own strength, so the motion is uneven.
@@ -11,7 +11,7 @@ const PAPER = '#f4f1ea';
 const INK = '#0a0a0a';
 const REVEAL_START_MS = 800; // first bar lifts
 const REVEAL_END_MS = 14_400; // last bar starts lifting (fully clear by 15s)
-const FADE_MS = 900; // one bar's peel
+const FADE_MS = 500; // one bar's removal
 const SEAM = 'inset -1px 0 0 rgba(255,255,255,0.22)';
 // Three seconds after the last bar is gone, a marker draws them back on,
 // line by line, left to right, like someone redacting by hand.
@@ -63,7 +63,7 @@ export function mount(el, text) {
     span.style.display = 'inline-block';
     span.style.position = 'relative';
     // The bar is a strip of black tape over the token, with thin light
-    // seams between bars as in the reference. It peels off rather than fades.
+    // seams between bars as in the reference.
     const cover = document.createElement('span');
     cover.style.position = 'absolute';
     cover.style.inset = '0';
@@ -181,18 +181,14 @@ export function mount(el, text) {
   }
   scheduleReveal();
 
-  // Peel a bar like tape: one end lifts toward you, curls back over the
-  // pinned end, then comes away. Each bar peels from a random side.
+  // Remove a bar by running the marker stroke backwards: it retracts
+  // from its right end back to where the pen started.
   function peel(t) {
-    const s = Math.random() < 0.5 ? 1 : -1;
-    const twist = (Math.random() - 0.5) * 10;
-    t.cover.style.transformOrigin = s > 0 ? 'left center' : 'right center';
+    t.cover.style.transformOrigin = 'left center';
     t.peelAnim = t.cover.animate([
-      { transform: 'perspective(300px) rotateY(0deg) rotateZ(0deg)', boxShadow: SEAM, opacity: 1 },
-      { offset: 0.3, transform: `perspective(300px) rotateY(${-30 * s}deg) rotateZ(${twist * 0.3}deg) translateZ(4px)`, boxShadow: `${SEAM}, ${4 * s}px 5px 6px rgba(0,0,0,0.3)`, opacity: 1 },
-      { offset: 0.75, transform: `perspective(300px) rotateY(${-120 * s}deg) rotateZ(${twist}deg) translate3d(0,-20%,24px)`, boxShadow: `${SEAM}, ${10 * s}px 12px 14px rgba(0,0,0,0.15)`, opacity: 1 },
-      { transform: `perspective(300px) rotateY(${-165 * s}deg) rotateZ(${twist * 1.4}deg) translate3d(0,-45%,40px)`, boxShadow: SEAM, opacity: 0 },
-    ], { duration: FADE_MS, easing: 'cubic-bezier(0.55, 0, 0.75, 1)', fill: 'forwards' });
+      { transform: 'scaleX(1)' },
+      { transform: 'scaleX(0)' },
+    ], { duration: FADE_MS, easing: 'ease-in-out', fill: 'forwards' });
   }
 
   // Redraw path: one continuous marker run through every line in reading
