@@ -21,13 +21,14 @@ const WIND_MAX = 0.22; // sideways speed as a fraction of fall speed
 const PACE_MIN = 0.4;
 const PACE_MAX = 1.2;
 const PACE_HZ = 0.035;
-// Every so often the sentence falls as one readable sheet of drops: a
-// line (or a few) of letters side by side, falling together a little
-// slower than the rest of the rain, then splashing down as usual.
+// Every so often the sentence falls readably: one to three words at a
+// time, letters side by side, each group just after the one before, a
+// little slower than the rest of the rain, then splashing down as usual.
 const SHEET_EVERY_S = 15;
 const SHEET_FIRST_S = 4;
 const SHEET_Z = 0.85; // near, so it's large and bright
 const SHEET_VY = 320; // px/s
+const SHEET_GAP_S = 0.9; // between one group of words and the next
 
 // The tree, in units of its height, base at (0, 0), up is negative y.
 // Trunk and branches are tapered capsules; the crown is a cluster of
@@ -116,6 +117,7 @@ export function mount(el, text) {
   const drops = [];
   const sheet = []; // drops of the readable sheet, while it falls
   let nextSheet = SHEET_FIRST_S;
+  const sheetQueue = []; // groups of words waiting to fall: { line, at }
   const sprays = []; // splash droplets thrown up on impact
   const ripples = []; // rings spreading on the puddles
 
@@ -136,36 +138,48 @@ export function mount(el, text) {
     };
   }
 
-  function dropSheet() {
+  // The sentence in reading order, broken into groups of one to three
+  // words; each group falls as a short line of its own, one after another.
+  function queueSheet(now) {
     const words = ((text || '...').trim() || '...').split(/\s+/);
     const size = 7 + 9 * SHEET_Z;
     const charW = size * 0.62;
     const perLine = Math.max(8, Math.floor((w * 0.9) / charW));
-    const lines = [];
-    let cur = '';
-    words.forEach((word) => {
-      if (cur && cur.length + 1 + word.length > perLine) { lines.push(cur); cur = word; }
-      else cur = cur ? `${cur} ${word}` : word;
-    });
-    if (cur) lines.push(cur);
-    const lineGap = size * 3.4;
+    let i = 0;
+    let at = now;
+    while (i < words.length) {
+      const n = 1 + Math.floor(Math.random() * 3);
+      let line = words[i];
+      let used = 1;
+      while (used < n && i + used < words.length && line.length + 1 + words[i + used].length <= perLine) {
+        line += ` ${words[i + used]}`;
+        used += 1;
+      }
+      sheetQueue.push({ line, at });
+      i += used;
+      at += SHEET_GAP_S;
+    }
+    return at;
+  }
+
+  function dropLine(line) {
+    const size = 7 + 9 * SHEET_Z;
+    const charW = size * 0.62;
     const ground = GROUND_TOP + (GROUND_BOTTOM - GROUND_TOP) * SHEET_Z;
-    lines.forEach((line, li) => {
-      const x0 = w / 2 - (line.length * charW) / 2 + charW / 2;
-      // Lines keep reading order top to bottom, so the last line is lowest
-      // and lands first.
-      const y = -size * 4 - (lines.length - 1 - li) * lineGap;
-      [...line].forEach((ch, ci) => {
-        if (ch === ' ') return;
-        sheet.push({
-          x: x0 + ci * charW,
-          y,
-          z: SHEET_Z,
-          vy: SHEET_VY,
-          size,
-          chars: [ch, ch], // a short streak, so the lines stay apart
-          ground,
-        });
+    const half = (line.length * charW) / 2;
+    // Somewhere across the middle of the screen, never off an edge.
+    const cx = Math.max(half + 8, Math.min(w - half - 8, w / 2 + (Math.random() - 0.5) * w * 0.4));
+    const x0 = cx - half + charW / 2;
+    [...line].forEach((ch, ci) => {
+      if (ch === ' ') return;
+      sheet.push({
+        x: x0 + ci * charW,
+        y: -size * 3,
+        z: SHEET_Z,
+        vy: SHEET_VY,
+        size,
+        chars: [ch, ch], // a short streak, so it stays readable
+        ground,
       });
     });
   }
@@ -210,9 +224,10 @@ export function mount(el, text) {
     while (drops.length < target) drops.push(newDrop(firstFill));
 
     if (tRaw >= nextSheet) {
-      dropSheet();
-      nextSheet = tRaw + SHEET_EVERY_S;
+      const done = queueSheet(tRaw);
+      nextSheet = done + SHEET_EVERY_S;
     }
+    while (sheetQueue.length && sheetQueue[0].at <= tRaw) dropLine(sheetQueue.shift().line);
 
     ctx.clearRect(0, 0, w, HEIGHT);
     ctx.fillStyle = ink;
