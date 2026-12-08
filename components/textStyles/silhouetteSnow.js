@@ -126,6 +126,8 @@ export function mount(el, text) {
         sx: (Math.random() - 0.5) * 160,
         sy: (Math.random() - 0.5) * 120,
         rot: Math.random() * Math.PI * 2,
+        wob: Math.random(), // its own drift
+        tilt: 0,
       });
     });
     phrases.push({ letters, x, y: -40, t: 0, size: flake.size, z: flake.z, vy: flake.vy,
@@ -239,9 +241,15 @@ export function mount(el, text) {
       ph.y += ph.vy * dt;
       ph.x += (swayV + breeze * ph.z) * dt;
       let landed = false;
-      const pos = ph.letters.map((l) => {
-        const x = ph.x + l.dx + l.sx * (1 - gather);
-        const y = ph.y + l.sy * (1 - gather);
+      const pos = ph.letters.map((l, j) => {
+        // A light wave runs along the word, and each letter also drifts a
+        // little on its own, so the line is never quite even.
+        const wave = Math.sin(ph.t * 1.3 - j * 0.55 + ph.phase) * ph.size * 0.22;
+        const loose = Math.sin(ph.t * (0.7 + l.wob) + l.wob * 9) * ph.size * 0.12;
+        const spread = Math.sin(ph.t * 0.5 + l.wob * 5) * ph.size * 0.1;
+        l.tilt = Math.cos(ph.t * 1.3 - j * 0.55 + ph.phase) * 0.12;
+        const x = ph.x + l.dx + spread + l.sx * (1 - gather);
+        const y = ph.y + wave + loose + l.sy * (1 - gather);
         const col = Math.max(0, Math.min(drift.length - 1, Math.round(x / DRIFT_COL_PX)));
         if (onHouseAt(x, y) || y >= GROUND - drift[col]) landed = true;
         return [x, y];
@@ -261,7 +269,7 @@ export function mount(el, text) {
       ph.letters.forEach((l, j) => {
         ctx.save();
         ctx.translate(pos[j][0], pos[j][1]);
-        ctx.rotate(l.rot * (1 - gather)); // tumbling until it joins the word
+        ctx.rotate(l.rot * (1 - gather) + l.tilt); // tumbling until it joins the word, then riding the wave
         ctx.fillText(l.ch, 0, 0);
         ctx.restore();
       });
