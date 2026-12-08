@@ -1,7 +1,8 @@
 // Direct reference: Yuliia Savytska's "Square Typography Canvas" (brik.space)
 // — a square-ish stack of serif text where every word, space and punctuation
 // mark is covered by its own black bar. Here the bars lift one at a time in
-// random order until the whole sentence is unveiled within 15 seconds.
+// random order, peeled off like tape, until the whole sentence is unveiled
+// within 15 seconds.
 // Touch/cursor makes the stack wobble line by line, each line on its own
 // spring with its own strength, so the motion is uneven.
 import { trackPointer } from './util/pointer';
@@ -10,7 +11,8 @@ const PAPER = '#f4f1ea';
 const INK = '#0a0a0a';
 const REVEAL_START_MS = 800; // first bar lifts
 const REVEAL_END_MS = 14_400; // last bar starts lifting (fully clear by 15s)
-const FADE_MS = 600;
+const FADE_MS = 900; // one bar's peel
+const SEAM = 'inset -1px 0 0 rgba(255,255,255,0.22)';
 // Three seconds after the last bar is gone, a marker draws them back on,
 // line by line, left to right, like someone redacting by hand.
 const REDRAW_START_MS = REVEAL_END_MS + FADE_MS + 3000;
@@ -59,11 +61,16 @@ export function mount(el, text) {
     const span = document.createElement('span');
     span.textContent = isSpace ? ' ' : str;
     span.style.display = 'inline-block';
-    span.style.background = INK;
-    // Thin light seams between bars, as in the reference.
-    span.style.boxShadow = 'inset -1px 0 0 rgba(255,255,255,0.22)';
-    span.style.transition = `background-color ${FADE_MS}ms ease, box-shadow ${FADE_MS}ms ease`;
     span.style.position = 'relative';
+    // The bar is a strip of black tape over the token, with thin light
+    // seams between bars as in the reference. It peels off rather than fades.
+    const cover = document.createElement('span');
+    cover.style.position = 'absolute';
+    cover.style.inset = '0';
+    cover.style.background = INK;
+    cover.style.boxShadow = SEAM;
+    cover.style.pointerEvents = 'none';
+    span.appendChild(cover);
     // Marker stroke for the redraw: grows from the left, slightly uneven
     // edges and tilt so it reads as hand-drawn rather than a box.
     const marker = document.createElement('span');
@@ -80,7 +87,7 @@ export function mount(el, text) {
     marker.style.pointerEvents = 'none';
     span.appendChild(marker);
     measureLine.appendChild(span);
-    return { span, marker, isSpace, tilt: (Math.random() - 0.5) * 1.2 };
+    return { span, cover, marker, isSpace, tilt: (Math.random() - 0.5) * 1.2 };
   });
   tokens.forEach((t) => { t.w = t.span.offsetWidth; });
   const lineH = measureLine.offsetHeight || 20;
@@ -106,9 +113,11 @@ export function mount(el, text) {
   const longest = Math.max(1, ...chunks.filter((c) => c.parts).map((c) => c.w));
   const padPx = parseFloat(getComputedStyle(block).paddingLeft) || 0;
   const available = Math.max(120, (el.getBoundingClientRect().width || 400) - padPx * 2 - 8);
+  const availableH = Math.max(160, window.innerHeight * 0.72);
+  const aspect = available / availableH; // shape the block like the frame
   const fit = Math.min(1, available / longest);
   if (fit < 1) block.style.fontSize = `${0.8 * fit}em`;
-  const lineWidth = Math.min(available, Math.max(longest, Math.sqrt(totalW * lineH * 1.4))) / fit;
+  const lineWidth = Math.min(available, Math.max(longest, Math.sqrt(totalW * lineH * 1.4 * aspect))) / fit;
 
   const lines = [];
   let current = [];
@@ -132,6 +141,7 @@ export function mount(el, text) {
   if (current.length) lines.push(current);
 
   measureLine.remove();
+  const rowEls = [];
   const rows = lines.map((lineTokens) => {
     const row = document.createElement('div');
     row.style.whiteSpace = 'nowrap';
@@ -140,6 +150,7 @@ export function mount(el, text) {
     row.style.willChange = 'transform';
     lineTokens.forEach((t) => row.appendChild(t.span));
     block.appendChild(row);
+    rowEls.push(row);
     return {
       el: row,
       x: 0,
@@ -151,6 +162,14 @@ export function mount(el, text) {
     };
   });
 
+  // Grow the whole block (everything is in em) until it fills the frame.
+  const grow = Math.min(available / Math.max(1, block.offsetWidth - padPx * 2),
+    availableH / Math.max(1, block.offsetHeight));
+  const baseEm = 0.8 * Math.min(1, fit);
+  block.style.fontSize = `${(baseEm * grow * 0.98).toFixed(3)}em`;
+  tokens.forEach((t) => { t.w = t.span.offsetWidth; });
+  const rowH = rowEls[0] ? rowEls[0].offsetHeight : lineH;
+
   // Reveal schedule: every visible token (spaces dropped at line breaks are
   // no longer in the DOM) gets a random lift time in the window.
   const shown = lines.flat();
@@ -161,6 +180,20 @@ export function mount(el, text) {
     shown.forEach((t, i) => { t.revealAt = times[i]; t.revealed = false; });
   }
   scheduleReveal();
+
+  // Peel a bar like tape: one end lifts toward you, curls back over the
+  // pinned end, then comes away. Each bar peels from a random side.
+  function peel(t) {
+    const s = Math.random() < 0.5 ? 1 : -1;
+    const twist = (Math.random() - 0.5) * 10;
+    t.cover.style.transformOrigin = s > 0 ? 'left center' : 'right center';
+    t.peelAnim = t.cover.animate([
+      { transform: 'perspective(300px) rotateY(0deg) rotateZ(0deg)', boxShadow: SEAM, opacity: 1 },
+      { offset: 0.3, transform: `perspective(300px) rotateY(${-30 * s}deg) rotateZ(${twist * 0.3}deg) translateZ(4px)`, boxShadow: `${SEAM}, ${4 * s}px 5px 6px rgba(0,0,0,0.3)`, opacity: 1 },
+      { offset: 0.75, transform: `perspective(300px) rotateY(${-120 * s}deg) rotateZ(${twist}deg) translate3d(0,-20%,24px)`, boxShadow: `${SEAM}, ${10 * s}px 12px 14px rgba(0,0,0,0.15)`, opacity: 1 },
+      { transform: `perspective(300px) rotateY(${-165 * s}deg) rotateZ(${twist * 1.4}deg) translate3d(0,-45%,40px)`, boxShadow: SEAM, opacity: 0 },
+    ], { duration: FADE_MS, easing: 'cubic-bezier(0.55, 0, 0.75, 1)', fill: 'forwards' });
+  }
 
   // Redraw path: one continuous marker run through every line in reading
   // order, with a short pen lift between lines. Each token owns a stretch
@@ -186,15 +219,9 @@ export function mount(el, text) {
   // instantly, so nothing visibly changes), and the reveal begins anew.
   function restartCycle(now) {
     shown.forEach((t) => {
-      t.span.style.transition = 'none';
-      t.span.style.background = INK;
-      t.span.style.boxShadow = 'inset -1px 0 0 rgba(255,255,255,0.22)';
+      if (t.peelAnim) { t.peelAnim.cancel(); t.peelAnim = null; }
       t.drawn = 0;
       t.marker.style.transform = `scaleX(0) rotate(${t.tilt.toFixed(2)}deg)`;
-    });
-    void block.offsetWidth; // apply the swap before transitions come back
-    shown.forEach((t) => {
-      t.span.style.transition = `background-color ${FADE_MS}ms ease, box-shadow ${FADE_MS}ms ease`;
     });
     scheduleReveal();
     cycleStart = now;
@@ -209,8 +236,7 @@ export function mount(el, text) {
     shown.forEach((t) => {
       if (!t.revealed && elapsed >= t.revealAt) {
         t.revealed = true;
-        t.span.style.background = 'transparent';
-        t.span.style.boxShadow = 'inset -1px 0 0 rgba(255,255,255,0)';
+        peel(t);
       }
     });
 
@@ -234,7 +260,7 @@ export function mount(el, text) {
     rows.forEach((r, i) => {
       const rect = r.el.getBoundingClientRect();
       const cy = rect.top - elRect.top + rect.height / 2;
-      const falloff = Math.exp(-(((cy - p.y) / (lineH * 2.5)) ** 2));
+      const falloff = Math.exp(-(((cy - p.y) / (rowH * 2.5)) ** 2));
       if (tap) {
         // Ripples out from the tapped line, each line kicked its own way.
         const tapRow = rows.reduce((best, rr, j) => {
@@ -262,6 +288,7 @@ export function mount(el, text) {
 
   return () => {
     cancelAnimationFrame(raf);
+    tokens.forEach((t) => t.peelAnim && t.peelAnim.cancel());
     pointer.dispose();
     el.textContent = '';
   };

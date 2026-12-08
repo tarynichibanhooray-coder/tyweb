@@ -154,9 +154,10 @@ export function mount(el, text) {
   rim.position.set(-5, -3, 4);
   scene.add(rim);
 
-  // 1.5x the turns and height of the original spiral; camera pulled back to fit.
-  const curve = new SpiralCurve(3.6, 1.1, 2.4, 7.5);
-  const geometry = buildRibbonGeometry(curve, 330, 0.9, 0.12);
+  // A long, even-radius spiral that runs well past the top and bottom of
+  // the view, so no end is ever seen and it reads as endless.
+  const curve = new SpiralCurve(15, 1.8, 1.8, 32);
+  const geometry = buildRibbonGeometry(curve, 1400, 0.9, 0.12);
   // One solid colour per side of the ribbon. The texture is white with
   // dark text; the material colour tints the white, so changing it each
   // frame recolours the side without rebuilding the texture.
