@@ -2,12 +2,11 @@
 // as snowflakes: slow, each swaying and tumbling on its own, nearer ones
 // bigger and quicker. Flakes that land on the roof and chimney settle
 // there, so the house shows as the small dark shape under the snow, and
-// on the ground they pack into soft drifts that slump into smooth mounds
-// against its walls. Settled snow slowly melts away so it never buries the house.
+// on the ground they pile into drifts that build up unevenly against its
+// walls. Settled snow slowly melts away so it never buries the house.
 // Every so often the sentence comes down readably, one to three words at
 // a time: scattered flakes drift together into the words as they fall,
-// come down as one like any other flake, and settle on the snow where
-// they can be read.
+// come down as one like any other flake, and land like the rest.
 import { createNoise2D } from 'simplex-noise';
 import { HEIGHT } from './silhouetteFlow';
 
@@ -15,10 +14,7 @@ const FLAKES_PER_PX = 0.14; // flakes in the air per px of width
 const GROUND = HEIGHT - 4;
 const DRIFT_COL_PX = 6; // width of one column of the ground drift
 const DRIFT_MAX_PX = 60;
-const MELT_PER_S = 0.025; // deeper snow melts faster, so drifts level off (~35px)
-const DRIFT_SETTLE = 6; // how quickly heaps slump into smooth mounds
-const DRIFT_SLOPE = 2.2; // steepest the snow can stand, px per column
-const DRIFT_FONT = 10; // the packed snow is drawn as a grid of small letters
+const MELT_PX_PER_S = 0.9; // drifts sink this fast
 const SETTLED_LIFE_S = 14; // a flake resting on the house, before it melts
 const MAX_SETTLED = 600;
 // The house, as a fraction of its body width: walls, a pitched roof with
@@ -70,7 +66,6 @@ export function mount(el, text) {
 
   let w = 1;
   let drift = []; // ground snow height per column, px
-  let wall = []; // 1 where the house stands on that column
   function resize() {
     const rect = el.getBoundingClientRect();
     w = Math.max(1, rect.width);
@@ -79,10 +74,7 @@ export function mount(el, text) {
     canvas.height = HEIGHT * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const cols = Math.ceil(w / DRIFT_COL_PX) + 1;
-    // It has already been snowing a while: start with soft rolling drifts.
-    drift = Array.from({ length: cols }, (_, i) => drift[i]
-      || 26 + 9 * Math.sin(i * 0.05 + 1) + 5 * Math.sin(i * 0.13 + 4));
-    wall = Array.from({ length: cols }, () => 0);
+    drift = Array.from({ length: cols }, (_, i) => drift[i] || 0);
   }
   resize();
   window.addEventListener('resize', resize);
@@ -162,6 +154,20 @@ export function mount(el, text) {
     };
   }
 
+  // Lands on the drift if it has reached it: rests on top, and the drift
+  // builds up, spreading a little into the neighbours.
+  function landOnGround(f, x, y) {
+    const col = Math.max(0, Math.min(drift.length - 1, Math.round(x / DRIFT_COL_PX)));
+    const top = GROUND - drift[col];
+    if (y < top) return false;
+    settle(f, x, top, false);
+    const add = f.size * 0.35;
+    drift[col] = Math.min(DRIFT_MAX_PX, drift[col] + add);
+    if (col > 0) drift[col - 1] = Math.min(DRIFT_MAX_PX, drift[col - 1] + add * 0.4);
+    if (col < drift.length - 1) drift[col + 1] = Math.min(DRIFT_MAX_PX, drift[col + 1] + add * 0.4);
+    return true;
+  }
+
   function settle(f, x, y, onHouse) {
     settled.push({ ch: f.ch, x, y, size: f.size, rot: f.rot, z: f.z, age: 0, onHouse });
     if (settled.length > MAX_SETTLED) settled.shift();
@@ -195,39 +201,8 @@ export function mount(el, text) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    // Columns under the house: no snow there, and none slumps in.
-    for (let c = 0; c < drift.length; c++) {
-      wall[c] = Math.abs(c * DRIFT_COL_PX - houseX) < houseW * 0.5 ? 1 : 0;
-      if (wall[c]) drift[c] = 0;
-    }
-    // The drift melts slowly and slumps into smooth mounds: snow moves from
-    // higher columns to lower neighbours, faster where it's too steep.
-    for (let c = 0; c < drift.length; c++) drift[c] = Math.max(0, drift[c] * (1 - MELT_PER_S * dt) - 0.02 * dt);
-    for (let c = 0; c < drift.length - 1; c++) {
-      if (wall[c] || wall[c + 1]) continue;
-      const diff = drift[c] - drift[c + 1];
-      let flow = diff * Math.min(0.5, DRIFT_SETTLE * dt) * 0.5;
-      if (Math.abs(diff) > DRIFT_SLOPE) flow += (diff - Math.sign(diff) * DRIFT_SLOPE) * 0.5;
-      drift[c] -= flow;
-      drift[c + 1] += flow;
-    }
-    // Packed snow: a fixed grid of small letters under the drift's surface,
-    // brightest at the top and dimmer deeper down.
-    ctx.font = `500 ${DRIFT_FONT}px ui-monospace, Menlo, monospace`;
-    const gW = DRIFT_FONT * 0.62;
-    const gH = DRIFT_FONT * 1.05;
-    for (let gx = gW / 2, gc = 0; gx < w; gx += gW, gc++) {
-      const fc = gx / DRIFT_COL_PX;
-      const c0 = Math.min(drift.length - 1, Math.floor(fc));
-      const c1 = Math.min(drift.length - 1, c0 + 1);
-      const h = drift[c0] + (drift[c1] - drift[c0]) * (fc - c0);
-      if (h < gH * 0.5) continue;
-      for (let gy = GROUND - gH / 2, gr = 0; gy > GROUND - h; gy -= gH, gr++) {
-        const fromTop = (gy - (GROUND - h)) / gH; // 0 at the surface
-        ctx.globalAlpha = Math.max(0.12, 0.75 - fromTop * 0.18);
-        ctx.fillText(stream[(gc * 7 + gr * 13) % L], gx, gy);
-      }
-    }
+    // Ground drift melts slowly; draw it as packed letters, column by column.
+    for (let c = 0; c < drift.length; c++) drift[c] = Math.max(0, drift[c] - MELT_PX_PER_S * dt);
 
     for (let i = 0; i < flakes.length; i++) {
       const f = flakes[i];
@@ -247,16 +222,7 @@ export function mount(el, text) {
         }
         nx = f.x; // brushed a wall: it slides down past it instead of sticking
       }
-      const col = Math.max(0, Math.min(drift.length - 1, Math.round(nx / DRIFT_COL_PX)));
-      const top = GROUND - drift[col];
-      if (y >= top) {
-        // Joins the snow on the ground, spread softly over a few columns.
-        const add = f.size * 0.9;
-        for (let k = -2; k <= 2; k++) {
-          const c = col + k;
-          if (c < 0 || c >= drift.length || wall[c]) continue;
-          drift[c] = Math.min(DRIFT_MAX_PX, drift[c] + add * [0.15, 0.5, 1, 0.5, 0.15][k + 2] / 1.3);
-        }
+      if (landOnGround(f, nx, y)) {
         flakes[i] = newFlake(false);
         continue;
       }
@@ -272,8 +238,7 @@ export function mount(el, text) {
     }
 
     // Readable groups: drifting together, then floating down as one word
-    // line, swaying gently, until any letter touches down; then the whole
-    // group settles flat where it is, readable on the snow.
+    // line, swaying gently, each letter landing as it touches down.
     for (let i = phrases.length - 1; i >= 0; i--) {
       const ph = phrases[i];
       ph.t += dt;
@@ -283,8 +248,8 @@ export function mount(el, text) {
       const swayV = Math.cos(ph.t * ph.swayHz * Math.PI * 2 + ph.phase) * ph.sway * ph.swayHz * Math.PI * 2;
       ph.y += ph.vy * dt;
       ph.x += (swayV + breeze * ph.z) * dt;
-      let landed = false;
       const pos = ph.letters.map((l, j) => {
+        if (l.landed) return null;
         // A light wave runs along the word, and each letter also drifts a
         // little on its own, so the line is never quite even.
         const wave = Math.sin(ph.t * 1.3 - j * 0.55 + ph.phase) * ph.size * 0.22;
@@ -293,23 +258,27 @@ export function mount(el, text) {
         l.tilt = Math.cos(ph.t * 1.3 - j * 0.55 + ph.phase) * 0.12;
         const x = ph.x + l.dx + spread + l.sx * (1 - gather);
         const y = ph.y + wave + loose + l.sy * (1 - gather);
-        const col = Math.max(0, Math.min(drift.length - 1, Math.round(x / DRIFT_COL_PX)));
-        if (onHouseAt(x, y) || y >= GROUND - drift[col]) landed = true;
+        // Each letter lands on its own, just like any other flake.
+        const flake = { ch: l.ch, size: ph.size, rot: l.tilt, z: ph.z };
+        if (onHouseAt(x, y)) {
+          l.landed = true;
+          settle(flake, x, y, true);
+          return null;
+        }
+        if (landOnGround(flake, x, y)) {
+          l.landed = true;
+          return null;
+        }
         return [x, y];
       });
-      if (landed) {
-        ph.letters.forEach((l, j) => {
-          const [x, y] = pos[j];
-          const col = Math.max(0, Math.min(drift.length - 1, Math.round(x / DRIFT_COL_PX)));
-          const onHouse = onHouseAt(x, y);
-          settled.push({ ch: l.ch, x, y: onHouse ? y : GROUND - drift[col] - ph.size * 0.3, size: ph.size, rot: 0, z: ph.z, age: 0, onHouse });
-        });
+      if (ph.letters.every((l) => l.landed)) {
         phrases.splice(i, 1);
         continue;
       }
       ctx.globalAlpha = 0.3 + 0.7 * ph.z;
       ctx.font = `500 ${ph.size}px ui-monospace, Menlo, monospace`;
       ph.letters.forEach((l, j) => {
+        if (!pos[j]) return;
         ctx.save();
         ctx.translate(pos[j][0], pos[j][1]);
         ctx.rotate(l.rot * (1 - gather) + l.tilt); // tumbling until it joins the word, then riding the wave
