@@ -1,7 +1,9 @@
 // The sentence as a rope tied up in a jumbled knot. The knot slowly turns
 // in 3D (letters at the back drawn smaller and fainter), then works itself
 // loose: the knot slackens and the letters slide out, first word first,
-// until the sentence lies straight and readable. After a while it pulls
+// until the sentence lies straight and readable. Freed, it draws lightly
+// taut and snaps back into place, glowing for a moment with a few
+// sparkles of light. After a while it pulls
 // back into the knot, first word leading, and the cycle repeats.
 import { createNoise2D } from 'simplex-noise';
 
@@ -18,9 +20,37 @@ const KNOT_Q = 5; // turns through the hole
 const JUMBLE = 0.32; // noise added to the clean torus knot
 const TURN_PER_S = 0.18; // radians per second of slow tumble
 const TILT = 0.55;
+// Once it is fully untied: drawn lightly taut, then snapping back into
+// place, and a soft glow with a few sparkles as it settles.
+const TAUT_MS = 550; // time to pull taut
+const TAUT = 0.05; // how far it stretches, as a fraction of its width
+const SNAP_MS = 900; // the snap back and its small wobbles
+const GLOW_MS = 3200; // glow rises at the snap and fades out over this
+const GLOW_BLUR = 14; // px
+const SPARKLE_RATE = 26; // per second at full glow
+const SPARKLE_S = 0.7;
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const ease = (v) => v * v * (3 - 2 * v);
+
+// A four-pointed glint: thin rays crossing, with a bright centre.
+function drawSparkle(ctx, x, y, r, rot) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.beginPath();
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(Math.cos(a + 0.5) * r * 0.18, Math.sin(a + 0.5) * r * 0.18, Math.cos(a) * r, Math.sin(a) * r);
+    ctx.quadraticCurveTo(Math.cos(a - 0.5) * r * 0.18, Math.sin(a - 0.5) * r * 0.18, 0, 0);
+  }
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.16, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
 
 export function mount(el, text) {
   el.textContent = '';
@@ -171,10 +201,14 @@ export function mount(el, text) {
 
   const start = performance.now();
   const drawn = [];
+  const sparkles = [];
+  let lastNow = null;
   let raf = requestAnimationFrame(tick);
 
   function tick(now) {
     const ms = Math.max(0, now - start);
+    const dt = lastNow === null ? 0 : Math.min(0.05, (now - lastNow) / 1000);
+    lastNow = now;
     const t = ms % CYCLE_MS;
     // Progress of the rope as a whole: 0 knotted, 1 straight.
     let g;
@@ -191,6 +225,25 @@ export function mount(el, text) {
     const len = buildKnot(JUMBLE * (1 - loose * 0.7), loose, (ms / 1000) * TURN_PER_S, scale, w / 2, HEIGHT / 2);
     // Letters spread evenly over the rope however long it is right now.
     const stretch = len / totalAdvance;
+
+    // Taut, snap and glow, timed from the moment it is fully untied.
+    const tr = t - TIED_MS - UNTIE_MS;
+    let taut = 0;
+    let glow = 0;
+    if (tr >= 0 && tr < READ_MS) {
+      if (tr < TAUT_MS) {
+        taut = TAUT * ease(tr / TAUT_MS);
+      } else if (tr < TAUT_MS + SNAP_MS) {
+        // Released: springs back past rest and wobbles out quickly.
+        const x = (tr - TAUT_MS) / SNAP_MS;
+        taut = TAUT * Math.exp(-x * 5) * Math.cos(x * Math.PI * 4.5);
+      }
+      if (tr >= TAUT_MS) {
+        const x = (tr - TAUT_MS) / GLOW_MS;
+        // Quick rise at the snap, slow fade.
+        glow = x < 1 ? Math.min(1, x * 8) * (1 - x) ** 1.5 : 0;
+      }
+    }
 
     ctx.clearRect(0, 0, w, HEIGHT);
     ctx.textAlign = 'center';
@@ -218,6 +271,11 @@ export function mount(el, text) {
       });
     });
     drawn.sort((a, b) => a.z - b.z);
+    if (taut) drawn.forEach((d) => { d.x = w / 2 + (d.x - w / 2) * (1 + taut); });
+    if (glow > 0.01) {
+      ctx.shadowColor = ink;
+      ctx.shadowBlur = GLOW_BLUR * glow;
+    }
     drawn.forEach((d) => {
       ctx.save();
       ctx.globalAlpha = d.o;
@@ -227,6 +285,38 @@ export function mount(el, text) {
       ctx.fillText(d.ch, 0, 0);
       ctx.restore();
     });
+    ctx.shadowBlur = 0;
+
+    // Sparkles: glints that pop up on letters while the glow is on.
+    if (glow > 0.01 && drawn.length) {
+      let spawn = SPARKLE_RATE * glow * dt;
+      while (spawn > 0) {
+        if (spawn >= 1 || Math.random() < spawn) {
+          const d = drawn[Math.floor(Math.random() * drawn.length)];
+          sparkles.push({
+            x: d.x + (Math.random() - 0.5) * fontSize * 0.6,
+            y: d.y + (Math.random() - 0.5) * fontSize * 0.8,
+            r: fontSize * (0.18 + Math.random() * 0.22),
+            rot: Math.random() * Math.PI,
+            age: 0,
+          });
+        }
+        spawn -= 1;
+      }
+    }
+    if (sparkles.length) {
+      ctx.shadowColor = ink;
+      ctx.shadowBlur = 8;
+      for (let i = sparkles.length - 1; i >= 0; i--) {
+        const sp = sparkles[i];
+        sp.age += dt;
+        const k = sp.age / SPARKLE_S;
+        if (k >= 1) { sparkles.splice(i, 1); continue; }
+        ctx.globalAlpha = Math.sin(Math.PI * k);
+        drawSparkle(ctx, sp.x, sp.y, sp.r * (0.5 + 0.5 * Math.sin(Math.PI * k)), sp.rot + k * 0.6);
+      }
+      ctx.shadowBlur = 0;
+    }
     ctx.globalAlpha = 1;
 
     raf = requestAnimationFrame(tick);
