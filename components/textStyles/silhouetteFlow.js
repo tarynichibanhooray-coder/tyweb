@@ -389,3 +389,6 @@ export function mount(el, text) {
     el.textContent = '';
   };
 }
+
+// Her shape and pose, shared with the rain version (silhouetteRain.js).
+export { voicePose, figure, polygon, HEIGHT, FIG_PX, FIG_TOP_PX, ORIGIN_X };
