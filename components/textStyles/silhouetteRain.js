@@ -17,6 +17,13 @@ const RIPPLE_S = 0.9;
 const RIPPLE_LETTERS = 9;
 const SPRAY_S = 0.45;
 const WIND_MAX = 0.22; // sideways speed as a fraction of fall speed
+// Every so often the sentence falls as one readable sheet of drops: a
+// line (or a few) of letters side by side, falling together a little
+// slower than the rest of the rain, then splashing down as usual.
+const SHEET_EVERY_S = 15;
+const SHEET_FIRST_S = 4;
+const SHEET_Z = 0.85; // near, so it's large and bright
+const SHEET_VY = 320; // px/s
 
 export function mount(el, text) {
   el.textContent = '';
@@ -50,6 +57,8 @@ export function mount(el, text) {
   window.addEventListener('resize', resize);
 
   const drops = [];
+  const sheet = []; // drops of the readable sheet, while it falls
+  let nextSheet = SHEET_FIRST_S;
   const sprays = []; // splash droplets thrown up on impact
   const ripples = []; // rings spreading on the puddles
 
@@ -68,6 +77,40 @@ export function mount(el, text) {
       // Where it would meet the ground; far drops land higher up.
       ground: GROUND_TOP + (GROUND_BOTTOM - GROUND_TOP) * z + (Math.random() - 0.5) * 10,
     };
+  }
+
+  function dropSheet() {
+    const words = ((text || '...').trim() || '...').split(/\s+/);
+    const size = 7 + 9 * SHEET_Z;
+    const charW = size * 0.62;
+    const perLine = Math.max(8, Math.floor((w * 0.9) / charW));
+    const lines = [];
+    let cur = '';
+    words.forEach((word) => {
+      if (cur && cur.length + 1 + word.length > perLine) { lines.push(cur); cur = word; }
+      else cur = cur ? `${cur} ${word}` : word;
+    });
+    if (cur) lines.push(cur);
+    const lineGap = size * 3.4;
+    const ground = GROUND_TOP + (GROUND_BOTTOM - GROUND_TOP) * SHEET_Z;
+    lines.forEach((line, li) => {
+      const x0 = w / 2 - (line.length * charW) / 2 + charW / 2;
+      // Lines keep reading order top to bottom, so the last line is lowest
+      // and lands first.
+      const y = -size * 4 - (lines.length - 1 - li) * lineGap;
+      [...line].forEach((ch, ci) => {
+        if (ch === ' ') return;
+        sheet.push({
+          x: x0 + ci * charW,
+          y,
+          z: SHEET_Z,
+          vy: SHEET_VY,
+          size,
+          chars: [ch, ch], // a short streak, so the lines stay apart
+          ground,
+        });
+      });
+    });
   }
 
   function splash(x, y, z, ch, onGround) {
@@ -113,14 +156,19 @@ export function mount(el, text) {
     while (drops.length < target) drops.push(newDrop(firstFill));
     if (drops.length > target) drops.length = target;
 
+    if (tRaw >= nextSheet) {
+      dropSheet();
+      nextSheet = tRaw + SHEET_EVERY_S;
+    }
+
     ctx.clearRect(0, 0, w, HEIGHT);
     ctx.fillStyle = ink;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const slant = Math.atan(wind);
 
-    for (let i = 0; i < drops.length; i++) {
-      const d = drops[i];
+    // Moves one drop and draws it; returns true once it has landed.
+    function fall(d) {
       const step = d.vy * dt;
       d.y += step;
       d.x += step * wind;
@@ -130,19 +178,18 @@ export function mount(el, text) {
       const onHer = hit.inside;
       if (onHer || d.y >= d.ground) {
         splash(d.x, onHer ? d.y : d.ground, d.z, d.chars[0], !onHer);
-        drops[i] = newDrop(false);
-        continue;
+        return true;
       }
       // A streak: the leading letter brightest, the trail fading above it.
       const gap = d.size * 1.05;
-      for (let k = 0; k < TRAIL; k++) {
+      for (let k = 0; k < d.chars.length; k++) {
         const ty = d.y - k * gap;
         const tx = d.x - k * gap * wind;
         if (ty < -d.size) break;
         // Her breath parts the rain, and none shows over her.
         const [gx, gy] = toFig(tx, ty);
         if (figure(gx, gy, pose, hit) < 0 || hit.inside) continue;
-        ctx.globalAlpha = (0.25 + 0.75 * d.z) * (1 - k / TRAIL);
+        ctx.globalAlpha = (0.25 + 0.75 * d.z) * (1 - k / d.chars.length);
         ctx.save();
         ctx.translate(tx, ty);
         ctx.rotate(-slant);
@@ -151,6 +198,13 @@ export function mount(el, text) {
         ctx.fillText(d.chars[k], 0, 0);
         ctx.restore();
       }
+      return false;
+    }
+    for (let i = 0; i < drops.length; i++) {
+      if (fall(drops[i])) drops[i] = newDrop(false);
+    }
+    for (let i = sheet.length - 1; i >= 0; i--) {
+      if (fall(sheet[i])) sheet.splice(i, 1);
     }
 
     // Spray: letters flicked up off the impact, falling back.
