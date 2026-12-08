@@ -10,6 +10,7 @@ import { mount as knotTie } from './knotTie';
 import { mount as silhouetteRain } from './silhouetteRain';
 import { mount as silhouetteSnow } from './silhouetteSnow';
 import { mount as windGust } from './windGust';
+import { mount as shadowReflect } from './shadowReflect';
 
 // Order is the rotation order — /rando advances one slot every
 // STYLE_ROTATION_MS (lib/randoConfig.js), cycling via DailyStyleText.
@@ -26,4 +27,5 @@ export const STYLES = [
   { name: 'silhouette-rain', mount: silhouetteRain },
   { name: 'silhouette-snow', mount: silhouetteSnow },
   { name: 'wind-gust', mount: windGust },
+  { name: 'shadow-reflect', mount: shadowReflect },
 ];
