@@ -27,7 +27,7 @@ export const STYLES = [
   { name: 'silhouette-rain', mount: silhouetteRain },
   { name: 'silhouette-snow', mount: silhouetteSnow },
   { name: 'wind-gust', mount: windGust },
-  { name: 'spotlight-face', mount: spotlightFace },
+  { name: 'spotlight-face', mount: spotlightFace, inRotation: false },
 ];
 
 // What /rando cycles through. Styles marked inRotation: false are out of
