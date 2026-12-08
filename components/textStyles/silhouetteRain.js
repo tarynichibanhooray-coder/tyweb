@@ -1,12 +1,11 @@
-// The singing woman from silhouette-flow, but out in the rain. The letters
-// of the sentence fall as raindrops: fast thin streaks at different depths
-// (near ones bigger, quicker and brighter), slanted by a wind that shifts.
-// Drops that hit her head and shoulders splash off, so she shows as the
-// dry shape the rain can't get through; her breath parts the rain too.
-// Drops that reach the ground splash and spread rings over the puddles.
+// A tree out in the rain. The letters of the sentence fall as raindrops:
+// fast thin streaks at different depths (near ones bigger, quicker and
+// brighter), slanted by a wind that shifts. Drops that hit the tree splash
+// off its crown, so the tree shows as the dry dark shape the rain can't
+// get through, its crown leaning a little with the wind. Drops that reach
+// the ground splash and spread rings over the puddles.
 import { createNoise2D } from 'simplex-noise';
-import { trackPointer } from './util/pointer';
-import { voicePose, figure, polygon, HEIGHT, FIG_PX, FIG_TOP_PX, ORIGIN_X } from './silhouetteFlow';
+import { HEIGHT } from './silhouetteFlow';
 
 const DROPS_PER_PX = 0.32; // drops alive per px of width
 const TRAIL = 4; // letters per streak
@@ -24,6 +23,56 @@ const SHEET_EVERY_S = 15;
 const SHEET_FIRST_S = 4;
 const SHEET_Z = 0.85; // near, so it's large and bright
 const SHEET_VY = 320; // px/s
+
+// The tree, in units of its height, base at (0, 0), up is negative y.
+// Trunk and branches are tapered capsules; the crown is a cluster of
+// overlapping clumps blended together, with a ragged leafy edge.
+const TRUNK = [
+  [0, 0, 0.012, -0.26, 0.05, 0.04],
+  [0.012, -0.26, 0.02, -0.5, 0.04, 0.03],
+  [0, -0.01, -0.09, 0.012, 0.03, 0.012], // root flare
+  [0, -0.01, 0.09, 0.015, 0.03, 0.012],
+  [0.015, -0.36, -0.22, -0.58, 0.022, 0.01], // branches
+  [0.018, -0.4, 0.26, -0.6, 0.022, 0.01],
+  [0.02, -0.46, 0.04, -0.76, 0.022, 0.012],
+  [-0.08, -0.47, -0.3, -0.52, 0.012, 0.006],
+  [0.1, -0.5, 0.33, -0.55, 0.012, 0.006],
+];
+const CROWN = [
+  [0, -0.8, 0.2],
+  [-0.2, -0.7, 0.16],
+  [0.22, -0.72, 0.16],
+  [-0.11, -0.92, 0.15],
+  [0.13, -0.93, 0.14],
+  [-0.34, -0.62, 0.1],
+  [0.37, -0.64, 0.1],
+  [0.02, -0.66, 0.15],
+];
+const LEAF_EDGE = 0.022; // how ragged the crown's edge is
+const SWAY = 0.6; // how far the crown leans with the wind
+
+function smin(a, b, k) {
+  const h = Math.max(0, Math.min(1, 0.5 + (0.5 * (b - a)) / k));
+  return b + (a - b) * h - k * h * (1 - h);
+}
+// Distance from a point to a capsule whose radius tapers from ra to rb.
+function taper(x, y, ax, ay, bx, by, ra, rb) {
+  const dx = bx - ax, dy = by - ay;
+  const h = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(x - ax - dx * h, y - ay - dy * h) - (ra + (rb - ra) * h);
+}
+// Signed distance to the tree (negative inside), with the crown bent over
+// by the wind more the higher up it is.
+function tree(x, y, lean, noise) {
+  if (x < -0.6 || x > 0.6 || y < -1.15 || y > 0.08) return 1;
+  const bx = x - lean * y * y; // bend: nothing at the base, most at the top
+  let d = 1;
+  for (const [ax, ay, cx, cy, ra, rb] of TRUNK) d = Math.min(d, taper(bx, y, ax, ay, cx, cy, ra, rb));
+  let crown = 1;
+  for (const [cx, cy, r] of CROWN) crown = smin(crown, Math.hypot(bx - cx, y - cy) - r, 0.06);
+  if (crown < LEAF_EDGE * 2) crown += noise(bx * 18, y * 18) * LEAF_EDGE + noise(bx * 45, y * 45) * LEAF_EDGE * 0.5;
+  return Math.min(d, crown);
+}
 
 export function mount(el, text) {
   el.textContent = '';
@@ -127,9 +176,6 @@ export function mount(el, text) {
     if (onGround) ripples.push({ x, y, z, age: 0, ch, spin: Math.random() * Math.PI * 2 });
   }
 
-  const pointer = trackPointer(el);
-  const hit = { inside: false, hair: 0 };
-  let voice = 0;
   let lastTick = null;
   const start = performance.now();
   let raf = requestAnimationFrame(tick);
@@ -138,18 +184,15 @@ export function mount(el, text) {
     const tRaw = Math.max(0, (now - start) / 1000);
     const dt = lastTick === null ? 0 : Math.min(0.05, (now - lastTick) / 1000);
     lastTick = now;
-    pointer.sample();
-
-    voice *= Math.exp(-dt * 0.8);
-    const pose = voicePose(tRaw, noise, voice, (w * (1 - ORIGIN_X)) / FIG_PX);
-    const tap = pointer.takeTap();
-    if (tap && polygon((tap.x - w * ORIGIN_X) / FIG_PX, (tap.y - FIG_TOP_PX) / FIG_PX, pose.xs, pose.ys) < 0.02) {
-      voice = 1;
-    }
-    const toFig = (x, y) => [(x - w * ORIGIN_X) / FIG_PX, (y - FIG_TOP_PX) / FIG_PX];
 
     // Gusts: the slant drifts slowly, with a little flutter.
     const wind = WIND_MAX * (noise(tRaw * 0.08, 7) * 0.8 + noise(tRaw * 0.6, 9) * 0.2);
+    // The tree: standing in the puddles, as tall as fits.
+    const treeH = Math.min(HEIGHT * 0.82, w * 0.95);
+    const baseX = w * 0.5;
+    const baseY = GROUND_TOP + (GROUND_BOTTOM - GROUND_TOP) * 0.6;
+    const lean = wind * SWAY;
+    const inTree = (x, y) => tree((x - baseX) / treeH, (y - baseY) / treeH, lean, noise) < 0;
     const target = Math.round(w * DROPS_PER_PX);
     // The first fill is spread over the whole height so it starts mid-storm.
     const firstFill = drops.length === 0;
@@ -172,12 +215,10 @@ export function mount(el, text) {
       const step = d.vy * dt;
       d.y += step;
       d.x += step * wind;
-      const [fx, fy] = toFig(d.x, d.y);
-      figure(fx, fy, pose, hit);
-      // Struck her (head, shoulders) or reached the ground.
-      const onHer = hit.inside;
-      if (onHer || d.y >= d.ground) {
-        splash(d.x, onHer ? d.y : d.ground, d.z, d.chars[0], !onHer);
+      // Struck the tree or reached the ground.
+      const onTree = inTree(d.x, d.y);
+      if (onTree || d.y >= d.ground) {
+        splash(d.x, onTree ? d.y : d.ground, d.z, d.chars[0], !onTree);
         return true;
       }
       // A streak: the leading letter brightest, the trail fading above it.
@@ -186,9 +227,8 @@ export function mount(el, text) {
         const ty = d.y - k * gap;
         const tx = d.x - k * gap * wind;
         if (ty < -d.size) break;
-        // Her breath parts the rain, and none shows over her.
-        const [gx, gy] = toFig(tx, ty);
-        if (figure(gx, gy, pose, hit) < 0 || hit.inside) continue;
+        // None shows over the tree.
+        if (inTree(tx, ty)) continue;
         ctx.globalAlpha = (0.25 + 0.75 * d.z) * (1 - k / d.chars.length);
         ctx.save();
         ctx.translate(tx, ty);
@@ -243,7 +283,6 @@ export function mount(el, text) {
 
   return () => {
     cancelAnimationFrame(raf);
-    pointer.dispose();
     window.removeEventListener('resize', resize);
     el.textContent = '';
   };
