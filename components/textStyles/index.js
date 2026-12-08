@@ -6,6 +6,7 @@ import { mount as densityPortrait } from './densityPortrait';
 import { mount as ticker3d } from './ticker3d';
 import { mount as silhouetteFlow } from './silhouetteFlow';
 import { mount as redactedStack } from './redactedStack';
+import { mount as knotTie } from './knotTie';
 
 // Order is the rotation order — /rando advances one slot every
 // STYLE_ROTATION_MS (lib/randoConfig.js), cycling via DailyStyleText.
@@ -18,4 +19,5 @@ export const STYLES = [
   { name: 'ticker-3d', mount: ticker3d },
   { name: 'silhouette-flow', mount: silhouetteFlow },
   { name: 'redacted-stack', mount: redactedStack },
+  { name: 'knot-tie', mount: knotTie },
 ];
