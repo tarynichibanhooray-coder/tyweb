@@ -20,12 +20,16 @@ export const STYLES = [
   { name: 'text-on-path', mount: textOnPath },
   { name: 'depth-drift', mount: depthDrift },
   { name: 'density-portrait', mount: densityPortrait },
-  { name: 'ticker-3d', mount: ticker3d },
-  { name: 'silhouette-flow', mount: silhouetteFlow },
+  { name: 'ticker-3d', mount: ticker3d, inRotation: false },
+  { name: 'silhouette-flow', mount: silhouetteFlow, inRotation: false },
   { name: 'redacted-stack', mount: redactedStack },
-  { name: 'knot-tie', mount: knotTie },
+  { name: 'knot-tie', mount: knotTie, inRotation: false },
   { name: 'silhouette-rain', mount: silhouetteRain },
   { name: 'silhouette-snow', mount: silhouetteSnow },
   { name: 'wind-gust', mount: windGust },
   { name: 'shadow-reflect', mount: shadowReflect },
 ];
+
+// What /rando cycles through. Styles marked inRotation: false are out of
+// it for the moment but still shown on /rando/preview.
+export const ROTATION = STYLES.filter((s) => s.inRotation !== false);

@@ -1,13 +1,13 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { STYLES } from './textStyles';
+import { ROTATION } from './textStyles';
 import { STYLE_ROTATION_MS } from '../lib/randoConfig';
 
 // Wall-clock slot, not time since page load — every viewer computes the
 // same index at the same moment, same shared-derivation principle as the
-// sentence scheduling. Slots cycle through STYLES in order.
+// sentence scheduling. Slots cycle through ROTATION in order.
 function styleIndexAt(now = Date.now()) {
-  return Math.floor(now / STYLE_ROTATION_MS) % STYLES.length;
+  return Math.floor(now / STYLE_ROTATION_MS) % ROTATION.length;
 }
 
 // Transition between styles: the outgoing one dissolves like mist — it
@@ -43,7 +43,7 @@ function StyleLayer({ styleIndex, text, leaving, className, style }) {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    return STYLES[styleIndex].mount(el, text);
+    return ROTATION[styleIndex].mount(el, text);
   }, [styleIndex, text]);
 
   // Start hazy, then flip to clear after a frame so the transition runs.
@@ -93,7 +93,7 @@ function StyleLayer({ styleIndex, text, leaving, className, style }) {
 export default function DailyStyleText({ text = '', className, style, styleOffset = 0 }) {
   // `styleOffset` shifts this viewer ahead of the shared rotation (the
   // "next view" arrow on /rando); 0 means everyone sees the same style.
-  const indexFor = (offset) => (((styleIndexAt() + offset) % STYLES.length) + STYLES.length) % STYLES.length;
+  const indexFor = (offset) => (((styleIndexAt() + offset) % ROTATION.length) + ROTATION.length) % ROTATION.length;
   // One flat, keyed list: [...leaving, current]. Keeping every layer in the
   // same list is what lets a layer switch from current to leaving without
   // React remounting it (which would restart the style mid-fade).
