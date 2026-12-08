@@ -6,7 +6,8 @@
 // walls. Settled snow slowly melts away so it never buries the house.
 // Every so often the sentence comes down readably, one to three words at
 // a time: scattered flakes drift together into the words as they fall,
-// float down as one, and settle on the snow where they can be read.
+// come down as one like any other flake, and settle on the snow where
+// they can be read.
 import { createNoise2D } from 'simplex-noise';
 import { HEIGHT } from './silhouetteFlow';
 
@@ -25,8 +26,7 @@ const PHRASE_FIRST_S = 3;
 const PHRASE_GAP_S = 3.2; // between one group of words and the next
 const PHRASE_REST_S = 12; // after the whole sentence, before it starts again
 const PHRASE_GATHER_S = 2.5; // scattered flakes drifting into the words
-const PHRASE_SIZE = 16;
-const PHRASE_VY = 24; // px/s, on average: it drifts, slowing and quickening
+const PHRASE_SIZE = 18; // the largest a flake gets; used only to fit lines
 
 function inConvex(x, y, pts) {
   // Inside a convex polygon given clockwise on screen.
@@ -108,8 +108,12 @@ export function mount(el, text) {
     return at;
   }
 
+  // A group falls just like one snowflake (same sizes, speed and sway,
+  // from a depth picked the same way), only its letters keep together.
   function startPhrase(line) {
-    const charW = PHRASE_SIZE * 0.62;
+    const flake = newFlake(false);
+    nextChar = (nextChar + L - 1) % L; // that flake's letter wasn't used
+    const charW = flake.size * 0.62;
     const half = (line.length * charW) / 2;
     const x = Math.max(half + 8, Math.min(w - half - 8, w / 2 + (Math.random() - 0.5) * w * 0.5));
     const letters = [];
@@ -124,7 +128,8 @@ export function mount(el, text) {
         rot: Math.random() * Math.PI * 2,
       });
     });
-    phrases.push({ letters, x, y: -40, t: 0, phase: Math.random() * Math.PI * 2 });
+    phrases.push({ letters, x, y: -40, t: 0, size: flake.size, z: flake.z, vy: flake.vy,
+      sway: flake.sway, swayHz: flake.swayHz, phase: flake.phase });
   }
 
   function newFlake(scatter) {
@@ -229,19 +234,14 @@ export function mount(el, text) {
       ph.t += dt;
       const g = Math.min(1, ph.t / PHRASE_GATHER_S);
       const gather = g * g * (3 - 2 * g);
-      // Floaty: drifts side to side in long slow swings, sinking faster
-      // at the bottom of each swing and almost hanging at the ends, and
-      // rocks gently like a feather.
-      const swing = ph.t * 0.35 + ph.phase;
-      ph.y += PHRASE_VY * (1 + 0.7 * Math.cos(swing * 2)) * dt;
-      ph.x += (Math.cos(swing) * 30 + breeze * 0.6) * dt;
-      ph.rock = Math.sin(swing) * 0.08;
+      // Moves as a snowflake does: steady fall, its own sway, the breeze.
+      const swayV = Math.cos(ph.t * ph.swayHz * Math.PI * 2 + ph.phase) * ph.sway * ph.swayHz * Math.PI * 2;
+      ph.y += ph.vy * dt;
+      ph.x += (swayV + breeze * ph.z) * dt;
       let landed = false;
-      const pos = ph.letters.map((l, j) => {
-        // Each letter bobs a little on its own, and the line tilts with the rock.
-        const bob = Math.sin(ph.t * 1.1 + j * 0.7) * 2.5;
+      const pos = ph.letters.map((l) => {
         const x = ph.x + l.dx + l.sx * (1 - gather);
-        const y = ph.y + l.sy * (1 - gather) + l.dx * ph.rock + bob;
+        const y = ph.y + l.sy * (1 - gather);
         const col = Math.max(0, Math.min(drift.length - 1, Math.round(x / DRIFT_COL_PX)));
         if (onHouseAt(x, y) || y >= GROUND - drift[col]) landed = true;
         return [x, y];
@@ -251,17 +251,17 @@ export function mount(el, text) {
           const [x, y] = pos[j];
           const col = Math.max(0, Math.min(drift.length - 1, Math.round(x / DRIFT_COL_PX)));
           const onHouse = onHouseAt(x, y);
-          settled.push({ ch: l.ch, x, y: onHouse ? y : GROUND - drift[col] - PHRASE_SIZE * 0.3, size: PHRASE_SIZE, rot: 0, z: 1, age: 0, onHouse });
+          settled.push({ ch: l.ch, x, y: onHouse ? y : GROUND - drift[col] - ph.size * 0.3, size: ph.size, rot: 0, z: ph.z, age: 0, onHouse });
         });
         phrases.splice(i, 1);
         continue;
       }
-      ctx.globalAlpha = 0.55 + 0.45 * gather;
-      ctx.font = `500 ${PHRASE_SIZE}px ui-monospace, Menlo, monospace`;
+      ctx.globalAlpha = 0.3 + 0.7 * ph.z;
+      ctx.font = `500 ${ph.size}px ui-monospace, Menlo, monospace`;
       ph.letters.forEach((l, j) => {
         ctx.save();
         ctx.translate(pos[j][0], pos[j][1]);
-        ctx.rotate(l.rot * (1 - gather) + ph.rock); // tumbling until it joins the word
+        ctx.rotate(l.rot * (1 - gather)); // tumbling until it joins the word
         ctx.fillText(l.ch, 0, 0);
         ctx.restore();
       });
