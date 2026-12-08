@@ -188,8 +188,16 @@ export function mount(el, text) {
     for (let i = phrases.length - 1; i >= 0; i--) {
       const ph = phrases[i];
       ph.t += dt;
-      ph.x += base * 0.35 * dt;
-      ph.y += noise(ph.seed, t * 0.4) * 18 * dt;
+      // Closer to the other letters: most of the wind's speed, some of each
+      // gust passing through, and more of the up-and-down swirl.
+      let gust = 0;
+      for (const g of gusts) {
+        const d = (ph.x - g.front) / g.width;
+        gust += g.strength * (d > 0 ? Math.exp(-d * d * 2) : Math.exp(d * 0.7));
+      }
+      ph.x += (base + gust * 0.35) * 0.6 * dt;
+      ph.y += noise(ph.seed, t * 0.5) * 45 * dt;
+      ph.y = Math.max(30, Math.min(HEIGHT - 30, ph.y));
       if (ph.t > PHRASE_GATHER_S + PHRASE_HOLD_S) {
         ph.done = true;
         phrases.splice(i, 1);
