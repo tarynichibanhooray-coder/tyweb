@@ -26,6 +26,7 @@ const PHRASE_REST_S = 10; // after the whole sentence, before it starts again
 const PHRASE_GATHER_S = 1.6; // letters blowing together into the words
 const PHRASE_HOLD_S = 3.2; // readable, before it is torn apart
 const PHRASE_Z = 0.95;
+const PHRASE_SIZE = 42; // px, shrunk only if a line wouldn't fit
 
 const rand = ([a, b]) => a + Math.random() * (b - a);
 
@@ -96,7 +97,7 @@ export function mount(el, text) {
   let nextRound = PHRASE_FIRST_S;
 
   function queuePhrases(now) {
-    const perLine = Math.max(6, Math.floor((w * 0.8) / ((10 + 18 * PHRASE_Z) * 0.55)));
+    const perLine = Math.max(6, Math.floor((w * 0.8) / (PHRASE_SIZE * 0.55)));
     let i = 0;
     let at = now;
     while (i < words.length) {
@@ -115,7 +116,9 @@ export function mount(el, text) {
   }
 
   function startPhrase(line) {
-    const size = 10 + 18 * PHRASE_Z;
+    ctx.font = font(PHRASE_SIZE);
+    const fit = Math.min(1, (w * 0.85) / Math.max(1, ctx.measureText(line).width));
+    const size = PHRASE_SIZE * fit;
     ctx.font = font(size);
     const total = ctx.measureText(line).width;
     const ph = {
@@ -215,11 +218,17 @@ export function mount(el, text) {
         l.x = nx;
         l.y = ny;
         l.rot *= 1 - pull; // turning upright as it settles into the word
-        ctx.font = font(l.size);
-        ctx.globalAlpha = 0.3 + 0.7 * l.z;
+        // Larger and crisp: bold, fully opaque, with a dark edge so passing
+        // letters don't blur into it.
+        ctx.font = `700 ${l.size}px Georgia, "Times New Roman", serif`;
+        ctx.globalAlpha = 1;
         ctx.save();
         ctx.translate(l.x, l.y);
         ctx.rotate(l.rot);
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = l.size * 0.16;
+        ctx.strokeStyle = '#000';
+        ctx.strokeText(l.ch, 0, 0);
         ctx.fillText(l.ch, 0, 0);
         ctx.restore();
         continue;
