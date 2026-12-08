@@ -1,6 +1,5 @@
 // Direct reference: the "NOISE_TYPE_WAVES" technical-sample print — a dense
-// monospace wall of one repeated sentence (right half reading forward, left
-// half mirrored so it reads backward) with an open negative-space shape
+// monospace wall of one repeated sentence with an open negative-space shape
 // carved out of the middle, characters smearing where they meet its edge.
 // Here the open space is a single line tracing a woman in profile, her
 // face filling the frame and her shoulders running off the bottom. She is
@@ -12,7 +11,11 @@
 import { createNoise2D } from 'simplex-noise';
 import { trackPointer } from './util/pointer';
 
-const HEIGHT = 520;
+const HEIGHT = 640;
+// Her size and position in px, kept the same as before; the canvas grew
+// so there is about an inch of open text above her crown on a phone.
+const FIG_PX = 478; // one figure unit
+const FIG_TOP_PX = 140;
 const ACCENT = '#d0623a';
 const FLOW_ROWS_PER_SEC = 1.1;
 const EDGE = 0.035; // band (in figure units) beside the line where characters smear
@@ -309,12 +312,10 @@ export function mount(el, text) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    const figScale = 0.92; // figure height as a fraction of the canvas
-    const figTop = (1 - figScale) / 2;
     voice *= Math.exp(-dt * 0.8);
     const pose = voicePose(tRaw, noise, voice);
     const tap = pointer.takeTap();
-    if (tap && polygon((tap.x - w * ORIGIN_X) / (h * figScale), (tap.y / h - figTop) / figScale, pose.xs, pose.ys) < 0.02) {
+    if (tap && polygon((tap.x - w * ORIGIN_X) / FIG_PX, (tap.y - FIG_TOP_PX) / FIG_PX, pose.xs, pose.ys) < 0.02) {
       voice = 1;
     }
 
@@ -329,10 +330,8 @@ export function mount(el, text) {
       colBoost[c] = (colBoost[c] || 0) + dt * DISTURB_FALL_ROWS_PER_SEC * colNear * colNear * p.presence;
       const scroll = tRaw * FLOW_ROWS_PER_SEC + stagger + colBoost[c];
       const frac = scroll % 1;
-      // Right half reads forward from the centre; left half is its mirror,
-      // reading backward (left to right) toward the centre.
-      const half = Math.ceil(cols / 2);
-      const cc = c < half ? half - 1 - c : c - half;
+      // Every column reads forward, left to right.
+      const cc = c;
 
       for (let r = -1; r < rows; r++) {
         const y = (r + frac) * cellH;
@@ -341,8 +340,8 @@ export function mount(el, text) {
         const ch = stream[((cc + k * 3) % L + L) % L];
         if (ch === ' ') continue;
 
-        const fx = (cx - w * ORIGIN_X) / (h * figScale);
-        const fy = (y / h - figTop) / figScale;
+        const fx = (cx - w * ORIGIN_X) / FIG_PX;
+        const fy = (y - FIG_TOP_PX) / FIG_PX;
         const d = figure(fx, fy, pose, hit);
         if (d < 0) continue; // on her outline or breath: open space
         if (hit.inside) {
